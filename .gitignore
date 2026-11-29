@@ -1,0 +1,6 @@
+# Kullanıcı verisi: ayarlar, çeviri önbelleği, hikâye günlüğü, anahtar, yedekler, indirilen model/llama/UESP dökümü
+veri/
+__pycache__/
+*.pyc
+.venv/
+*.log

@@ -1,0 +1,3 @@
+# Yalnızca testler için: eklentinin Lua kodunu gerçek Lua 5.1 içinde çalıştırır.
+# Uygulamanın kendisi yalnızca Python standart kütüphanesini kullanır.
+lupa>=2.0

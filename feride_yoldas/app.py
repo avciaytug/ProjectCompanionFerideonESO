@@ -1,0 +1,500 @@
+"""Feride Yoldaş uygulama çekirdeği: köprü + kayıt + çeviri + sohbet + ses bir arada."""
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import queue
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from . import bilgi, clipboard, install, models, persona
+from .bridge import BridgeReader, png_bytes
+from .config import Settings, data_dir
+from .journal import Journal
+from .llm import LlmClient, LlmError, ServerLocks
+from .savedvars import SavedVarsWatcher
+from .state import GameState
+from .translate import TranslationCache, Translator, load_glossary
+from . import tts
+
+log = logging.getLogger("feride")
+
+ACTION_LABELS = {
+    "ne_yapmali": "Ne yapmalıyım?",
+    "gorev_anlat": "Görevi anlat",
+    "konusma": "Son konuşmayı yorumla",
+    "hikaye": "Hikâyeyi özetle",
+    "bolge": "Bu bölgeyi anlat",
+    "gorevlerim": "Görevlerim: nerede kaldım?",
+}
+
+
+class EventHub:
+    """Sunucu-gönderimli olaylar (SSE) için yayın kanalı."""
+
+    def __init__(self):
+        self.subs: list[queue.Queue] = []
+        self.lock = threading.Lock()
+
+    def subscribe(self) -> queue.Queue:
+        q: queue.Queue = queue.Queue(maxsize=500)
+        with self.lock:
+            self.subs.append(q)
+        return q
+
+    def unsubscribe(self, q):
+        with self.lock:
+            if q in self.subs:
+                self.subs.remove(q)
+
+    def publish(self, event: dict):
+        with self.lock:
+            subs = list(self.subs)
+        for q in subs:
+            try:
+                q.put_nowait(event)
+            except queue.Full:
+                pass
+
+
+class FerideApp:
+    def __init__(self, settings: Settings | None = None, bridge_source=None, client_factory=LlmClient,
+                 clipboard_fn=clipboard.set_text):
+        self.settings = settings or Settings()
+        self.clipboard_fn = clipboard_fn
+        self.data = data_dir()
+        self.client_factory = client_factory
+        self.journal = Journal(self.data / "gunluk.sqlite")
+        self.state = GameState(self.journal)
+        self.cache = TranslationCache(self.data / "ceviri.sqlite")
+        self.glossary = load_glossary(self.data / "sozluk.json")
+        self.locks = ServerLocks()
+        self.hub = EventHub()
+        self.translator = Translator(self.settings, self.cache, self.locks, self.glossary,
+                                     on_event=self._on_translation_event, addon_dir_fn=self.addon_dir,
+                                     client_factory=client_factory)
+        self.bridge_source = bridge_source
+        self.bridge: BridgeReader | None = None
+        self.servers = models.ServerManager(self.data, self.settings)
+        self.model_loading: dict | None = None
+        self.kb = bilgi.KnowledgeBase(self.data / "bilgi" / "uesp.sqlite")
+        self.translator.kb = self.kb
+        self.kb_job: dict | None = None
+        self.watcher = SavedVarsWatcher(self.sv_path, self._on_savedvars)
+        self.history: list[dict] = []
+        self.chat_log: list[dict] = []
+        self.partial_by_key: dict[str, str] = {}  # akan (yarım) çeviriler: altyazı katmanı için
+        self.chat_lock = threading.Lock()
+        self.chat_cancel = threading.Event()
+        self.chat_busy = False
+        self.health: dict = {}
+        self.speaker: tts.Speaker | None = None
+        self._live_cache: tuple[float, Path | None] = (0.0, None)
+        self._stop = threading.Event()
+        self._started = False
+
+    # ------------------------------------------------------------ yollar
+    def live_dir(self) -> Path | None:
+        t, p = self._live_cache
+        if time.monotonic() - t > 30 or p is None:
+            p = install.find_live_dir(self.settings.get("eso.live_klasoru", ""))
+            self._live_cache = (time.monotonic(), p)
+        return p
+
+    def addon_dir(self) -> Path | None:
+        live = self.live_dir()
+        if not live:
+            return None
+        target = install.addon_target(live)
+        return target if target.is_dir() else None
+
+    def sv_path(self) -> Path | None:
+        live = self.live_dir()
+        return install.savedvars_file(live) if live else None
+
+    # ------------------------------------------------------------ yaşam döngüsü
+    def start(self):
+        if self._started:
+            return
+        self._started = True
+        self.translator.start()
+        self.watcher.start()
+        if self.settings.get("kopru.acik", True):
+            self.start_bridge()
+        threading.Thread(target=self._health_loop, name="feride-saglik", daemon=True).start()
+        threading.Thread(target=self._autostart_model, name="feride-model-oto", daemon=True).start()
+
+    def _autostart_model(self):
+        """Sohbet modeli kapalıysa ve kurulumda varsayılan model seçildiyse onu başlatır (sıfırdan kurulum)."""
+        default = self.settings.get("modeller.otomatik", "") or ""
+        if not default:
+            return
+        prof = self.settings.profile("sohbet")
+        try:
+            if self.client_factory(prof, timeout=5).health().get("ok"):
+                return
+        except LlmError:
+            pass
+        m = self.servers.find(default)
+        if m:
+            try:
+                self.select_model(path=m["yol"])
+            except ValueError:
+                pass
+
+    def start_bridge(self):
+        if self.bridge and self.bridge.is_alive():
+            return
+        self.bridge = BridgeReader(self.on_bridge_message, hz=float(self.settings.get("kopru.yakalama_hz", 12)),
+                                   method=self.settings.get("kopru.yontem", "otomatik"), source=self.bridge_source)
+        self.bridge.start()
+
+    def stop_bridge(self):
+        if self.bridge:
+            self.bridge.stop()
+            self.bridge = None
+
+    def stop(self):
+        self._stop.set()
+        self.stop_bridge()
+        self.translator.stop()
+        self.watcher.stop()
+        if self.speaker:
+            self.speaker.close()
+
+    def _health_loop(self):
+        while not self._stop.is_set():
+            self.check_health()
+            self._stop.wait(15)
+
+    def check_health(self) -> dict:
+        out = {}
+        for which in ("sohbet", "ceviri"):
+            prof = self.settings.profile(which)
+            try:
+                out[which] = dict(self.client_factory(prof, timeout=5).health(), ad=prof.get("ad"),
+                                  base_url=prof.get("base_url"))
+            except LlmError as e:
+                out[which] = {"ok": False, "hata": str(e), "ad": prof.get("ad"), "base_url": prof.get("base_url")}
+        self.health = out
+        return out
+
+    # ------------------------------------------------------------ gelen veri
+    def on_bridge_message(self, msg: dict):
+        changes = self.state.apply(msg, "köprü")
+        self._react(changes, live=True)
+        if changes:
+            self.hub.publish({"tur": "durum", "surum": self.state.version, "degisen": [c[0] for c in changes]})
+
+    def _on_savedvars(self, root: dict):
+        changes = self.state.apply_savedvars(root)
+        self._react(changes, live=False)
+        self.hub.publish({"tur": "durum", "surum": self.state.version, "degisen": ["kayit"]})
+
+    def _quest_texts(self, q: dict) -> list[str]:
+        texts = [q.get("name", ""), q.get("step", ""), q.get("bg", "")]
+        for st in q.get("steps") or []:
+            texts.append(st.get("text", ""))
+            texts.append(st.get("over", ""))
+            texts += [c.get("t", "") for c in st.get("c") or []]
+        return [t for t in texts if t]
+
+    def _react(self, changes: list[tuple], live: bool):
+        auto_dialog = self.settings.get("ceviri.otomatik_konusma", True)
+        auto_quest = self.settings.get("ceviri.otomatik_gorev", True)
+        last_old = None
+        for kind, data in changes:
+            if kind == "dialog" and auto_dialog:
+                self.translator.request(data.get("text", ""), "konusma", prio=1, stream=True)
+                self.translator.request_batch([o.get("t", "") for o in data.get("opts") or []], "secenek", prio=2)
+            elif kind == "dialog_old":
+                last_old = data
+            elif kind == "quest" and auto_quest:
+                prio = 8 if data.get("focus") else 15
+                self.translator.request_batch(self._quest_texts(data), "gorev", prio=prio)
+                if data.get("focus") and self.settings.get("ceviri.ipucu", True):
+                    self.translator.request_tip(data)
+            elif kind == "quests" and auto_quest:
+                for q in list(self.state.quests.values()):
+                    self.translator.request_batch(self._quest_texts(q), "gorev", prio=8 if q.get("focus") else 18)
+                fq = self.state.focused_quest()
+                if fq and self.settings.get("ceviri.ipucu", True):
+                    self.translator.request_tip(fq)
+            elif kind == "book" and self.settings.get("ceviri.kitaplar", False):
+                self.translator.request(data.get("body", ""), "kitap", prio=30)
+            elif kind == "ask" and live:
+                self.chat(data.get("text", ""), origin="oyun")
+            elif kind == "test":
+                self.hub.publish({"tur": "kopru_test", "metin": data.get("text", ""), "n": data.get("n")})
+        if last_old is not None and auto_dialog:
+            self.translator.request(last_old.get("text", ""), "konusma", prio=12)
+
+    def partial(self, text: str) -> str | None:
+        """Bu metnin şu an akmakta olan yarım çevirisi (yoksa None)."""
+        from .hashing import lua_hash
+        return self.partial_by_key.get(lua_hash((text or "").strip()))
+
+    def _on_translation_event(self, ev: dict):
+        if ev.get("tur") == "ceviri_parca":
+            self.partial_by_key[ev["anahtar"]] = ev.get("metin", "")
+            if len(self.partial_by_key) > 50:
+                self.partial_by_key.pop(next(iter(self.partial_by_key)))
+        elif ev.get("tur") == "ceviri":
+            self.partial_by_key.pop(ev.get("anahtar"), None)
+        self.hub.publish(ev)
+        if ev.get("tur") == "ceviri" and ev.get("kind") == "konusma":
+            last = self.state.last_dialog()
+            ses = self.settings.get("ses", {})
+            if last and last.get("text") == ev.get("kaynak") and ses.get("acik") and ses.get("otomatik_oku"):
+                threading.Thread(target=self._speak_event, args=(ev["metin"],), daemon=True).start()
+
+    # ------------------------------------------------------------ sohbet
+    def chat(self, text: str, action: str | None = None, origin: str = "pencere") -> str:
+        question = persona.ACTIONS.get(action or "", "") or (text or "").strip()
+        if not question:
+            raise ValueError("boş soru")
+        shown = ACTION_LABELS.get(action or "", "") or question
+        chat_id = uuid.uuid4().hex[:10]
+        self.chat_cancel.set()  # önceki yanıt sürüyorsa kes
+        threading.Thread(target=self._chat_worker, args=(chat_id, question, shown, action, origin),
+                         name="feride-sohbet", daemon=True).start()
+        return chat_id
+
+    def cancel_chat(self):
+        self.chat_cancel.set()
+
+    def _chat_worker(self, chat_id, question, shown, action, origin):
+        with self.chat_lock:
+            self.chat_cancel.clear()
+            self.chat_busy = True
+            prof = self.settings.profile("sohbet")
+            entry = {"id": chat_id, "soru": shown, "kaynak": origin, "yanit": "", "zaman": time.time(), "bitti": False}
+            self.chat_log.append(entry)
+            self.chat_log[:] = self.chat_log[-40:]
+            self.hub.publish({"tur": "sohbet_basla", "id": chat_id, "soru": shown, "kaynak": origin})
+            self.translator.chat_active.set()
+            try:
+                client = self.client_factory(prof, timeout=float(self.settings.get("llm.zaman_asimi", 900)))
+                tcur = self.translator.current
+                if tcur is not None and self.settings.profile("ceviri").get("base_url", "").rstrip("/") == client.base:
+                    self.translator.cancel_current.set()
+                ctx = persona.game_context(self.state, tr=self.cache.get, journal=self.journal,
+                                           story=(action == "hikaye"), question=question,
+                                           all_quests=(action == "gorevlerim"), kb=self.kb,
+                                           zone_info=(action == "bolge"))
+                messages = persona.build_messages(self.history, question, ctx, self.settings.get("persona.ek", ""))
+                answer = []
+                thinking = [False]
+
+                def on_reasoning(_):
+                    if not thinking[0]:
+                        thinking[0] = True
+                        self.hub.publish({"tur": "sohbet_dusunuyor", "id": chat_id})
+
+                with self.locks.get(client.base):
+                    for piece in client.stream_chat(messages, temperature=float(self.settings.get("llm.sicaklik", 0.6)),
+                                                    max_tokens=int(self.settings.get("llm.max_tokens", 700)),
+                                                    cancel=self.chat_cancel, on_reasoning=on_reasoning):
+                        answer.append(piece)
+                        entry["yanit"] = "".join(answer)
+                        self.hub.publish({"tur": "sohbet_parca", "id": chat_id, "metin": piece})
+                text = "".join(answer).strip()
+                cancelled = self.chat_cancel.is_set()
+                entry.update(yanit=text, bitti=True, kesildi=cancelled)
+                if text:
+                    self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text}]
+                    self.history[:] = self.history[-16:]
+                    self._append_log(entry)
+                self.hub.publish({"tur": "sohbet_bitti", "id": chat_id, "metin": text, "kesildi": cancelled})
+                if text and origin == "oyun" and not cancelled and self.settings.get("oyun.panoya", True):
+                    if self.clipboard_fn(clipboard.for_game(text)):
+                        self.hub.publish({"tur": "panoya_kopyalandi", "id": chat_id})
+                ses = self.settings.get("ses", {})
+                if text and ses.get("acik") and not cancelled and (
+                        ses.get("otomatik_oku") or (origin == "oyun" and ses.get("oyundan_soru_oku", True))):
+                    self._speak_event(text, chat_id)
+            except LlmError as e:
+                entry.update(hata=str(e), bitti=True)
+                self.hub.publish({"tur": "sohbet_hata", "id": chat_id, "hata": str(e)})
+            except Exception as e:  # noqa: BLE001
+                log.exception("sohbet hatası")
+                entry.update(hata=str(e), bitti=True)
+                self.hub.publish({"tur": "sohbet_hata", "id": chat_id, "hata": f"Beklenmeyen hata: {e}"})
+            finally:
+                self.translator.chat_active.clear()
+                self.chat_busy = False
+
+    def _append_log(self, entry: dict):
+        try:
+            with open(self.data / "sohbet.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps({k: entry.get(k) for k in ("zaman", "kaynak", "soru", "yanit")}, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
+    def clear_history(self):
+        self.history.clear()
+        self.chat_log.clear()
+
+    # ------------------------------------------------------------ model seçimi (FerIDE modelleri)
+    def _ensure_profile(self, server: dict) -> int:
+        llm = self.settings.get("llm")
+        profiles = llm["profiller"]
+        base = server["base_url"].rstrip("/")
+        for i, p in enumerate(profiles):
+            if (p.get("base_url") or "").rstrip("/") == base:
+                return i
+        profiles.append(models.profile_for(server))
+        self.settings.update({"llm": {"profiller": profiles}})
+        return len(profiles) - 1
+
+    def select_model(self, path: str | None = None, base_url: str | None = None, target: str = "sohbet") -> dict:
+        """Sohbet (ya da çeviri) modelini seçer; model çalışmıyorsa FerIDE'nin llama-server'ıyla başlatır."""
+        key = "ceviri_profili" if target == "ceviri" else "sohbet_profili"
+        if base_url:
+            prof_idx = None
+            for i, p in enumerate(self.settings.get("llm.profiller") or []):
+                if (p.get("base_url") or "").rstrip("/") == base_url.rstrip("/"):
+                    prof_idx = i
+            if prof_idx is None:
+                srv = next((s for s in models.running_servers(0) if s["base_url"] == base_url.rstrip("/")), None)
+                if not srv:
+                    raise ValueError("Bu sunucu çalışmıyor.")
+                prof_idx = self._ensure_profile(srv)
+            self.settings.update({"llm": {key: prof_idx}})
+            threading.Thread(target=self.check_health, daemon=True).start()
+            return {"hazir": True, "profil": prof_idx}
+        if not path:
+            raise ValueError("model seçilmedi")
+        if self.model_loading:
+            raise ValueError("Başka bir model yükleniyor, lütfen bekleyin.")
+        name = Path(path).stem
+        self.model_loading = {"ad": name, "hedef": target, "basladi": time.time()}
+        self.hub.publish({"tur": "model_yukleniyor", "ad": name})
+
+        def work():
+            try:
+                srv = self.servers.start(path)
+                idx = self._ensure_profile(srv)
+                self.settings.update({"llm": {key: idx}})
+                health = self.check_health()
+                if target == "sohbet" and not (health.get("ceviri") or {}).get("ok"):
+                    self.settings.update({"llm": {"ceviri_profili": idx}})  # çeviri sunucusu yoksa aynı model
+                    self.check_health()
+                self.hub.publish({"tur": "model_hazir", "ad": name, "profil": idx})
+            except Exception as e:  # noqa: BLE001
+                self.hub.publish({"tur": "model_hata", "ad": name, "hata": str(e)})
+            finally:
+                self.model_loading = None
+
+        threading.Thread(target=work, name="feride-model", daemon=True).start()
+        return {"hazir": False, "ad": name}
+
+    def models_listing(self) -> dict:
+        out = self.servers.listing()
+        out["profiller"] = self.settings.get("llm.profiller")
+        out["sohbet_profili"] = self.settings.get("llm.sohbet_profili")
+        out["ceviri_profili"] = self.settings.get("llm.ceviri_profili")
+        out["yukleniyor"] = self.model_loading
+        return out
+
+    # ------------------------------------------------------------ yerel ESO bilgi tabanı (UESP)
+    def kb_status(self) -> dict:
+        st = self.kb.stats()
+        st["is"] = self.kb_job
+        return st
+
+    def kb_update(self) -> dict:
+        """En güncel UESP dökümünü indirir (yoksa) ve bilgi tabanını yeniden kurar (arka planda)."""
+        if self.kb_job:
+            raise ValueError("Bilgi tabanı zaten güncelleniyor.")
+        self.kb_job = {"durum": "başladı", "zaman": time.time()}
+
+        def progress(msg: str):
+            self.kb_job = {"durum": msg, "zaman": time.time()}
+            self.hub.publish({"tur": "bilgi_ilerleme", "metin": msg})
+
+        def work():
+            try:
+                base = self.data / "bilgi"
+                dump = bilgi.download_dump(base / "indirilen", progress)
+                for old in (base / "indirilen").glob("uespwiki-*-current.xml.bz2"):
+                    if old != dump:
+                        old.unlink()  # yalnızca bizim indirdiğimiz eski dökümler
+                bilgi.build_from_dump(dump, base / "uesp.sqlite", progress)
+                self.hub.publish({"tur": "bilgi_hazir", **self.kb.stats()})
+            except Exception as e:  # noqa: BLE001
+                self.hub.publish({"tur": "bilgi_hata", "hata": str(e)})
+            finally:
+                self.kb_job = None
+
+        threading.Thread(target=work, name="feride-bilgi", daemon=True).start()
+        return {"basladi": True}
+
+    # ------------------------------------------------------------ çeviri ve ses
+    def translate_now(self, text: str) -> dict:
+        cached = self.cache.get(text)
+        if cached:
+            return {"hazir": True, "metin": cached}
+        self.translator.request(text, "metin", prio=0, stream=True)
+        from .hashing import lua_hash
+        return {"hazir": False, "anahtar": lua_hash(text.strip())}
+
+    def speak(self, text: str) -> Path:
+        cfg = dict(self.settings.get("ses", {}))
+        if self.speaker is None:
+            self.speaker = tts.Speaker(self.data / "ses", cfg)
+        self.speaker.cfg = cfg
+        return self.speaker.say(text, float(cfg.get("hiz", 1.0)))
+
+    def _speak_event(self, text: str, chat_id: str | None = None):
+        try:
+            path = self.speak(text)
+            self.hub.publish({"tur": "ses", "url": f"/ses/{path.name}", "id": chat_id})
+        except Exception as e:  # noqa: BLE001
+            self.hub.publish({"tur": "ses_hata", "hata": str(e)})
+
+    # ------------------------------------------------------------ durum
+    def bridge_preview(self) -> bytes | None:
+        if not self.bridge or not self.bridge.last_image:
+            return None
+        buf, w, h = self.bridge.last_image
+        return png_bytes(buf, w, h)
+
+    def status(self) -> dict:
+        live = self.live_dir()
+        with self.state.lock:
+            st = copy.deepcopy(self.state.to_dict())  # çeviri alanları durumun kendisine yazılmasın
+        tr = self.cache.get
+
+        def tr_quest(q):
+            q = dict(q)
+            q["tr"] = {"name": tr(q.get("name", "")), "step": tr(q.get("step", "")), "bg": tr(q.get("bg", ""))}
+            for s in q.get("steps") or []:
+                for c in s.get("c") or []:
+                    c["tr"] = tr(c.get("t", ""))
+            return q
+
+        st["gorevler"] = [tr_quest(q) for q in st["gorevler"]]
+        for d in st["konusmalar"]:
+            d["tr"] = tr(d.get("text", ""))
+            for o in d.get("opts") or []:
+                o["tr"] = tr(o.get("t", ""))
+        fq = self.state.focused_quest()
+        st["ipucu"] = self.cache.tip(fq.get("name", ""), fq.get("step", "")) if fq else None
+        return {
+            "oyun": st,
+            "kopru": self.bridge.stats.as_dict() if self.bridge else {"durum": "kapalı", "canli": False},
+            "model": self.health,
+            "ceviri": {"kuyruk": self.translator.queue_size(), "calisiyor": self.translator.current is not None,
+                       "hata": self.translator.last_error, "adet": self.cache.count(),
+                       "veri_dosyasi": self.translator.veri_path},
+            "kayit": {"yol": self.watcher.last_path, "zaman": self.watcher.loaded_at, "hata": self.watcher.last_error},
+            "eso": {"live": str(live) if live else "", "eklenti": install.installed_version(live) if live else None,
+                    "eski_eklenti": bool(live and (live / "AddOns" / install.OLD_ADDON_NAME).is_dir())},
+            "sohbet": {"mesgul": self.chat_busy, "gecmis": self.chat_log[-20:]},
+            "ses": {"acik": self.settings.get("ses.acik", False), **tts.available(self.settings.get("ses", {}))},
+            "bilgi": self.kb_status(),
+        }

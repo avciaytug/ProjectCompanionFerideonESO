@@ -1,0 +1,24 @@
+name: testler
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test bağımlılığı (lupa / Lua 5.1)
+        run: python -m pip install -r requirements-dev.txt
+      - name: Testler (oyun gerekmez)
+        run: python -m unittest discover -s tests -v
+      - name: kur.ps1 sözdizimi
+        shell: pwsh
+        run: |
+          $null = [System.Management.Automation.Language.Parser]::ParseFile("$PWD/kur.ps1", [ref]$null, [ref]$errors)
+          if ($errors) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          Write-Host "kur.ps1 sözdizimi tamam"

@@ -1,0 +1,12 @@
+<Bindings>
+    <Layer name="SI_KEYBINDINGS_LAYER_GENERAL">
+        <Category name="Feride Yoldas">
+            <Action name="FERIDE_YOLDAS_PANEL">
+                <Down>FerideYoldas_TogglePanel()</Down>
+            </Action>
+            <Action name="FERIDE_YOLDAS_KAYDET">
+                <Down>FerideYoldas_Kaydet()</Down>
+            </Action>
+        </Category>
+    </Layer>
+</Bindings>

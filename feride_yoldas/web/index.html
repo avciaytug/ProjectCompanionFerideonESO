@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="feride-anahtar" content="__ANAHTAR__">
+<title>Feride Yoldaş</title>
+<link rel="icon" href="/feride.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="ust">
+  <div class="marka">
+    <img src="/feride.svg" alt="" class="logo">
+    <div>
+      <div class="ad">Feride</div>
+      <div class="alt">Tamriel yol arkadaşın · v__SURUM__</div>
+    </div>
+  </div>
+  <div class="isaretler">
+    <span class="isaret" id="i-oyun" title="Oyun bağlantısı">Oyun</span>
+    <span class="isaret" id="i-model" title="Yerel model">Model</span>
+    <span class="isaret" id="i-ceviri" title="Çeviri kuyruğu">Çeviri</span>
+  </div>
+</header>
+
+<nav class="sekmeler" role="tablist">
+  <button role="tab" data-sekme="sohbet" class="aktif">Sohbet</button>
+  <button role="tab" data-sekme="gorev">Görevler</button>
+  <button role="tab" data-sekme="gunluk">Günlük</button>
+  <button role="tab" data-sekme="ayarlar">Ayarlar</button>
+</nav>
+
+<main>
+  <section id="s-sohbet" class="sekme aktif">
+    <div class="model-secici">
+      <label for="model-sec">Model</label>
+      <select id="model-sec" title="FerIDE'de kurulu modeller; çalışmayan seçilirse başlatılır"></select>
+      <span id="model-durum" class="kucuk"></span>
+    </div>
+    <div class="simdi" id="simdi"></div>
+    <div class="akis" id="akis" aria-live="polite"></div>
+    <div class="hizli">
+      <button data-eylem="ne_yapmali">Ne yapmalıyım?</button>
+      <button data-eylem="gorevlerim">Görevlerim: nerede kaldım?</button>
+      <button data-eylem="gorev_anlat">Görevi anlat</button>
+      <button data-eylem="konusma">Son konuşma</button>
+      <button data-eylem="hikaye">Hikâye özeti</button>
+      <button data-eylem="bolge">Bu bölge</button>
+    </div>
+    <form class="yaz" id="yaz">
+      <textarea id="soru" rows="2" placeholder="Feride'ye sor… (Enter gönderir, Shift+Enter yeni satır)"></textarea>
+      <div class="yaz-dugmeler">
+        <button type="submit" id="gonder" class="ana">Gönder</button>
+        <button type="button" id="durdur" class="ikincil" hidden>Durdur</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="s-gorev" class="sekme">
+    <div id="odak-gorev"></div>
+    <h3 class="baslik">Diğer görevler</h3>
+    <div id="gorev-listesi" class="liste"></div>
+  </section>
+
+  <section id="s-gunluk" class="sekme">
+    <h3 class="baslik">Son olaylar</h3>
+    <div id="olaylar" class="liste"></div>
+    <h3 class="baslik">Kitaplar ve notlar</h3>
+    <div id="kitaplar" class="liste"></div>
+    <h3 class="baslik">Yakında duyulanlar</h3>
+    <div id="npc" class="liste"></div>
+  </section>
+
+  <section id="s-ayarlar" class="sekme">
+    <div class="kart" id="kurulum"></div>
+    <div class="kart">
+      <h3>Veri köprüsü</h3>
+      <div id="kopru-bilgi" class="kucuk"></div>
+      <img id="kopru-onizleme" alt="Yakalanan şerit önizlemesi" hidden>
+      <div class="satir">
+        <label><input type="checkbox" id="a-kopru"> Köprü açık</label>
+        <label>Yöntem
+          <select id="a-yontem">
+            <option value="otomatik">otomatik</option>
+            <option value="ekran">ekran (hızlı)</option>
+            <option value="pencere">pencere (kapalıyken de)</option>
+          </select>
+        </label>
+        <label>Hz <input type="number" id="a-hz" min="1" max="60" step="1"></label>
+      </div>
+    </div>
+    <div class="kart">
+      <h3>Yerel model</h3>
+      <div id="profiller"></div>
+      <div class="satir">
+        <label>Sohbet <select id="a-sohbet-profili"></select></label>
+        <label>Çeviri <select id="a-ceviri-profili"></select></label>
+      </div>
+      <div class="satir">
+        <label>Sıcaklık <input type="number" id="a-sicaklik" min="0" max="2" step="0.1"></label>
+        <label>En fazla token <input type="number" id="a-max" min="64" max="4096" step="32"></label>
+      </div>
+      <div id="model-bilgi" class="kucuk"></div>
+    </div>
+    <div class="kart">
+      <h3>Çeviri</h3>
+      <label><input type="checkbox" id="a-oto-konusma"> NPC konuşmalarını otomatik çevir</label>
+      <label><input type="checkbox" id="a-oto-gorev"> Görev metinlerini otomatik çevir</label>
+      <label><input type="checkbox" id="a-ipucu"> Odak görev için Feride ipucu üret</label>
+      <label><input type="checkbox" id="a-kitap"> Okunan kitapları çevir</label>
+      <label><input type="checkbox" id="a-oyuna-yaz"> Çevirileri oyun içi panele yaz (/reloadui ile yüklenir)</label>
+      <div class="satir"><button type="button" id="oyuna-yaz" class="ikincil">Çevirileri şimdi oyuna yaz</button></div>
+    </div>
+    <div class="kart">
+      <h3>ESO bilgi tabanı (UESP)</h3>
+      <div id="bilgi-bilgi" class="kucuk"></div>
+      <div class="satir"><button type="button" id="bilgi-guncelle" class="ikincil">İndir / güncelle</button></div>
+      <div class="kucuk">Kaynak: <b>UESP wiki</b> (uesp.net) resmi dökümü, CC BY-SA 2.5. Bilgisayarında yerel tutulur; Feride görev rehberi, yerler, NPC'ler ve lore için kullanır.</div>
+    </div>
+    <div class="kart">
+      <h3>Oyun üstü Türkçe altyazı</h3>
+      <div class="kucuk">NPC konuşurken çevirisi ve seçenekleri oyunun üstünde, ekranın altında görünür (tıklamaları geçirir, odak çalmaz).</div>
+      <label><input type="checkbox" id="a-katman"> Altyazı katmanı açık</label>
+      <label><input type="checkbox" id="a-katman-olay"> Görev ilerleyince kısa Türkçe bildirim göster</label>
+      <div class="satir">
+        <label>Konum
+          <select id="a-katman-konum">
+            <option value="alt">ekranın altı</option>
+            <option value="ust">ekranın üstü</option>
+          </select>
+        </label>
+        <label>Yazı boyu <input type="number" id="a-katman-boyut" min="0.6" max="2" step="0.1"></label>
+      </div>
+    </div>
+    <div class="kart">
+      <h3>Ses</h3>
+      <div id="ses-bilgi" class="kucuk"></div>
+      <label><input type="checkbox" id="a-ses"> Sesli yanıt (yerel)</label>
+      <label>Ses
+        <select id="a-motor">
+          <option value="ahenk">Ahenk Cep (kadın)</option>
+          <option value="piper">Piper dfki (erkek)</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="a-oto-oku"> Yanıtları ve konuşma çevirilerini otomatik oku</label>
+      <label><input type="checkbox" id="a-soru-oku"> Oyundan gelen soruların yanıtını oku</label>
+    </div>
+    <div class="kart">
+      <h3>Feride'nin kişiliği</h3>
+      <textarea id="a-persona" rows="3" placeholder="İsteğe bağlı ek: ör. 'Biraz esprili ol', 'Görevleri hep bir masal gibi anlat'"></textarea>
+      <label>ESO 'live' klasörü (boşsa otomatik)
+        <input type="text" id="a-live" placeholder="C:\Users\...\Documents\Elder Scrolls Online\live">
+      </label>
+    </div>
+    <div class="satir sag">
+      <button type="button" id="sohbet-temizle" class="ikincil">Sohbeti temizle</button>
+      <button type="button" id="kaydet" class="ana">Ayarları kaydet</button>
+    </div>
+  </section>
+</main>
+
+<div id="bildirim" class="bildirim" role="status" hidden></div>
+<audio id="ses" hidden></audio>
+<script src="/app.js"></script>
+</body>
+</html>

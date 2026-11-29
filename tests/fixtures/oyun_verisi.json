@@ -1,0 +1,61 @@
+{
+  "_not": "Testler icin uydurma ornek oyun verisi (gercek ESO metinleri degil).",
+  "player": {"name": "Aelin Sarethi^F", "level": 14, "cp": 0, "class": "Templar", "race": "Breton", "alliance": 2},
+  "zone": {"name": "Glenumbra", "sub": "Daggerfall", "map": "Glenumbra", "index": 3, "id": 3},
+  "quests": {
+    "1": {
+      "name": "The Lion's Den",
+      "bg": "King Emeric asked me to look into rumors of a traitor inside Castle Daggerfall.",
+      "step": "I should speak with Captain Rolston at the castle gate.",
+      "zone": "Glenumbra",
+      "level": 14,
+      "focus": true,
+      "steps": [
+        {"text": "I should speak with Captain Rolston at the castle gate.", "vis": 0,
+         "conds": [{"t": "Talk to Captain Rolston", "n": 0, "m": 1}]},
+        {"text": "", "vis": 1, "override": "Optional",
+         "conds": [{"t": "Search the guard barracks for clues", "n": 1, "m": 3}]},
+        {"text": "Secret ending text", "vis": 2,
+         "conds": [{"t": "Hidden condition that must not leak", "n": 0, "m": 1}]}
+      ]
+    },
+    "3": {
+      "name": "Wolves at the Door",
+      "bg": "Farmers near Lion Guard Redoubt complain about wolves.",
+      "step": "Thin the wolf pack near the farms.",
+      "zone": "Glenumbra",
+      "level": 13,
+      "steps": [
+        {"text": "Thin the wolf pack near the farms.", "vis": 0,
+         "conds": [{"t": "Kill Wolves", "n": 2, "m": 6}]}
+      ]
+    }
+  },
+  "dialog": {
+    "npc": "Captain Rolston^M",
+    "caption": "Daggerfall Guard",
+    "greeting": "You're the one the King sent? Keep your voice down. Someone in these walls is selling our patrol routes to the Bloodthorn cult.",
+    "options": [
+      {"t": "Who do you suspect?", "imp": true},
+      {"t": "What do you need me to do?"},
+      {"t": "[Persuade] Tell me everything, Captain."}
+    ]
+  },
+  "conversation": "Lieutenant Gaston has been seen near the old crypt at night. Follow him, but do not let him see you.",
+  "offer": {
+    "dialog": "If you find proof, bring it to me and the King will hear of your loyalty.",
+    "response": "I'll find your traitor."
+  },
+  "ending": {
+    "goal": "Return to Captain Rolston",
+    "dialog": "Gaston... I trained that boy myself. You have done Daggerfall a great service today.",
+    "confirm": "It was the right thing to do.",
+    "decline": "I'm not finished yet."
+  },
+  "book": {
+    "title": "A Short History of Daggerfall",
+    "body": "Daggerfall was founded long before the Covenant.\nIts kings have always ruled from the harbor castle.\n\"The sea gives, and the sea takes,\" the old saying goes."
+  },
+  "npc_say": {"from": "Town Crier^M", "text": "Hear ye! The Jester's Festival begins at dawn!"},
+  "subtitle": {"speaker": "Old Farmer", "text": "Those wolves took three sheep last night."}
+}

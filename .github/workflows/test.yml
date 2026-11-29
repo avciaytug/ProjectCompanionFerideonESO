@@ -19,6 +19,8 @@ jobs:
       - name: kur.ps1 sözdizimi
         shell: pwsh
         run: |
-          $null = [System.Management.Automation.Language.Parser]::ParseFile("$PWD/kur.ps1", [ref]$null, [ref]$errors)
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile("$PWD/kur.ps1", [ref]$tokens, [ref]$errors)
           if ($errors) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
           Write-Host "kur.ps1 sözdizimi tamam"

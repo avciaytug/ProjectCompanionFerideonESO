@@ -157,13 +157,31 @@ class FerideApp:
             self.bridge.stop()
             self.bridge = None
 
-    def stop(self):
+    def stop(self, join_timeout: float = 10.0):
+        """Arka plan iş parçacıklarını durdurur ve bitmelerini bekler (veritabanları sonra kapatılabilsin)."""
         self._stop.set()
+        bridge = self.bridge
         self.stop_bridge()
         self.translator.stop()
+        self.translator.cancel_current.set()
         self.watcher.stop()
+        self.chat_cancel.set()
+        for t in (bridge, self.translator, self.watcher):
+            if t is not None and t.is_alive():
+                t.join(join_timeout)
+        with self.chat_lock:  # süren sohbet yanıtı bitsin
+            pass
         if self.speaker:
             self.speaker.close()
+
+    def close(self):
+        """stop() sonrası: veritabanlarını kilit altında kapatır."""
+        self.journal.close()
+        self.cache.close()
+        if self.kb.db is not None:
+            with self.kb.lock:
+                self.kb.db.close()
+                self.kb.db = None
 
     def _health_loop(self):
         while not self._stop.is_set():

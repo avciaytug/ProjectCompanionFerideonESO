@@ -99,6 +99,10 @@ class TranslationCache:
         with self.lock:
             return self.db.execute("SELECT COUNT(*) FROM ceviri").fetchone()[0]
 
+    def close(self):
+        with self.lock:
+            self.db.close()
+
 
 def load_glossary(path: Path) -> dict[str, str]:
     if not path.is_file():

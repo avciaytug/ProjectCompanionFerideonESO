@@ -97,9 +97,8 @@ class AppIntegrationTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.shutdown()
         cls.server.server_close()
-        cls.app.stop()
-        cls.app.journal.close()
-        cls.app.cache.db.close()
+        cls.app.stop()   # iş parçacıklarını bekler
+        cls.app.close()  # veritabanlarını kilit altında kapatır (yarış -> çökme olmasın)
         cls.fake.__exit__()
         time.sleep(0.2)
         shutil.rmtree(cls.tmp, ignore_errors=True)

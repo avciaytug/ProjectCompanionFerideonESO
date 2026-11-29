@@ -1,5 +1,7 @@
 # Feride Yoldaş — Elder Scrolls Online için Türkçe yapay zekâ yol arkadaşı
 
+[![testler](https://github.com/avciaytug/ProjectCompanionFerideonESO/actions/workflows/test.yml/badge.svg)](https://github.com/avciaytug/ProjectCompanionFerideonESO/actions/workflows/test.yml) [![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-blue.svg)](LICENSE)
+
 Feride, The Elder Scrolls Online'da (ESO) yanında yürüyen, Türkçe konuşan bir yol arkadaşıdır:
 
 - Aktif görevini, adımlarını, hedeflerini, bulunduğun bölgeyi ve NPC konuşmalarını oyundan **canlı** bilir.
@@ -133,7 +135,7 @@ Ayrıntı için [CONTRIBUTORS.md](CONTRIBUTORS.md).
 - **Claude** (Anthropic, Claude Opus 5.5): mimari ve kod.
 - **FerIDE**: Aytuğ'un yerel Türkçe yapay zekâ IDE'si. İlk deneme ve araştırma, Feride kişiliği, yerel model ve ses altyapısı.
 
-Lisans: [MIT](LICENSE).
+Lisans: [MIT](LICENSE). Kurulumda isteğe bağlı indirilen UESP içeriği (CC BY-SA 2.5), llama.cpp (MIT) ve Gemma model ağırlıkları (Gemma kullanım koşulları) bu lisansın kapsamında değildir ve depoda yer almaz.
 
 Kaynaklar:
 - ESO bilgileri [UESP](https://en.uesp.net) wiki'sindendir (CC BY-SA 2.5); döküm depoda yoktur, kullanıcının bilgisayarına indirilir.

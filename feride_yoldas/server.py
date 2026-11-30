@@ -17,7 +17,7 @@ from . import __version__, install
 log = logging.getLogger("feride.sunucu")
 WEB = Path(__file__).with_name("web")
 
-ALLOWED_SETTINGS = {"llm", "ceviri", "ses", "kopru", "persona", "eso", "katman", "oyun"}
+ALLOWED_SETTINGS = {"llm", "ceviri", "ses", "kopru", "persona", "eso", "katman", "oyun", "modeller"}
 
 
 def load_token(path: Path) -> str:
@@ -213,6 +213,17 @@ class Handler(BaseHTTPRequestHandler):
                                                    "ceviri" if body.get("hedef") == "ceviri" else "sohbet"))
             if path == "/api/bilgi/guncelle":
                 return self._json(app.kb_update())
+            if path == "/api/baslangic":
+                from . import autostart
+                from .config import ROOT
+                if body.get("acik"):
+                    autostart.enable(ROOT)
+                else:
+                    autostart.disable()
+                return self._json({"acik": autostart.is_enabled()})
+            if path == "/api/modeller/hazirla":
+                threading.Thread(target=app.ensure_models, args=("elle",), daemon=True).start()
+                return self._json({"ok": True})
             if path == "/api/modeller/durdur":
                 app.servers.stop(int(body.get("pid") or 0))
                 return self._json({"ok": True})

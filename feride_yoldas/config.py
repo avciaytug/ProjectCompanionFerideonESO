@@ -45,8 +45,10 @@ DEFAULTS: dict = {
     "katman": {"acik": True, "sohbet": True, "konum": "alt", "boyut": 1.0, "saydamlik": 0.9,
                "sadece_oyunda": True, "gorev_olaylari": True},
     # FerIDE modelleri için başlatılan sunucuların ayarları
-    # otomatik: sohbet modeli kapalıysa uygulama açılışta başlatılacak model (ad ya da yol; kur.ps1 doldurur)
-    "modeller": {"baglam": 16384, "ek_klasorler": [], "otomatik": ""},
+    # otomatik: sohbet modeli kapalıysa başlatılacak model (ad ya da yol; kur.ps1 doldurur)
+    # ceviri_modeli: oyun açılınca çeviri sunucusu kapalıysa başlatılacak model (çeviri profilinin portunda)
+    # kapat_dk: oyun kapandıktan bu kadar dakika sonra Feride'nin kendi başlattığı modeller kapatılır (0: kapatma)
+    "modeller": {"baglam": 16384, "ek_klasorler": [], "otomatik": "", "ceviri_modeli": "", "kapat_dk": 3},
     "persona": {"ek": ""},
 }
 

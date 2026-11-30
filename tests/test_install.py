@@ -28,7 +28,9 @@ class InstallTests(unittest.TestCase):
 
         self.assertIsNone(install.installed_version(self.live))
         target = install.install(self.live)
-        self.assertEqual(install.installed_version(self.live), "1.0.0")
+        manifest = (ROOT / "addon" / "FerideYoldas" / "FerideYoldas.txt").read_text(encoding="utf-8")
+        expected = next(ln.split(":", 1)[1].strip() for ln in manifest.splitlines() if ln.startswith("## Version:"))
+        self.assertEqual(install.installed_version(self.live), expected)
         for name in ("FerideYoldas.txt", "Bindings.xml", "src/Main.lua", "FerideYoldas_Veri.lua"):
             self.assertTrue((target / name).is_file(), name)
         (target / "FerideYoldas_Veri.lua").write_text("FerideYoldas_Veri = { surum = 1, ceviri = { a = 'b' } }\n",

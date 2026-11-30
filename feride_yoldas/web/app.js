@@ -534,6 +534,8 @@ function olaylar() {
       case "bilgi_ilerleme": $("#bilgi-bilgi") && ($("#bilgi-bilgi").textContent = "Güncelleniyor: " + e.metin); break;
       case "bilgi_hazir": bildir(`Bilgi tabanı hazır: ${e.gorev} görev, ${e.lore} lore sayfası.`, 6000); yakindaYenile(300); break;
       case "bilgi_hata": bildir("Bilgi tabanı güncellenemedi: " + e.hata, 9000); break;
+      case "bildirim": bildir(e.metin, 5000); break;
+      case "oyun_acildi": yakindaYenile(500); break;
       case "model_yukleniyor": $("#model-durum").textContent = `${e.ad} yükleniyor…`; break;
       case "model_hazir": bildir(`${e.ad} hazır; sohbet artık bu modelle.`, 5000); modelleriYukle(); yakindaYenile(500); break;
       case "model_hata": bildir(`${e.ad} başlatılamadı: ${e.hata}`, 9000); modelleriYukle(); break;
@@ -621,6 +623,16 @@ async function ayarlariDoldur() {
   $("#a-motor").value = a.ses.motor;
   $("#a-oto-oku").checked = !!a.ses.otomatik_oku;
   $("#a-soru-oku").checked = !!a.ses.oyundan_soru_oku;
+  const mo = a.modeller || {};
+  $("#a-kapat-dk").value = mo.kapat_dk ?? 3;
+  $("#a-baslangic").checked = !!durum?.baslangic;
+  try {
+    const liste = await api("/api/modeller");
+    const secenek = ['<option value="">(yok — çeviri sohbet modeliyle yapılır)</option>'];
+    for (const m of liste.modeller || []) secenek.push(`<option value="${kacis(m.ad)}">${kacis(m.ad)} · ${m.boyut_gb} GB</option>`);
+    $("#a-ceviri-modeli").innerHTML = secenek.join("");
+    $("#a-ceviri-modeli").value = mo.ceviri_modeli || "";
+  } catch (e) { /* model listesi yoksa boş kalır */ }
   const k = a.katman || {};
   $("#a-katman").checked = k.acik !== false;
   $("#a-katman-olay").checked = k.gorev_olaylari !== false;
@@ -646,6 +658,7 @@ $("#kaydet").addEventListener("click", async () => {
               ipucu: $("#a-ipucu").checked, kitaplar: $("#a-kitap").checked, oyuna_yaz: $("#a-oyuna-yaz").checked },
     ses: { acik: $("#a-ses").checked, motor: $("#a-motor").value, otomatik_oku: $("#a-oto-oku").checked,
            oyundan_soru_oku: $("#a-soru-oku").checked },
+    modeller: { ceviri_modeli: $("#a-ceviri-modeli").value, kapat_dk: Number($("#a-kapat-dk").value) || 0 },
     katman: { acik: $("#a-katman").checked, gorev_olaylari: $("#a-katman-olay").checked,
               konum: $("#a-katman-konum").value, boyut: Number($("#a-katman-boyut").value) || 1 },
     persona: { ek: $("#a-persona").value },
@@ -656,6 +669,13 @@ $("#kaydet").addEventListener("click", async () => {
     bildir("Ayarlar kaydedildi.");
     yakindaYenile(1500);
   } catch (e) { bildir("Kaydedilemedi: " + e.message); }
+});
+
+$("#a-baslangic").addEventListener("change", async (ev) => {
+  try {
+    const r = await api("/api/baslangic", { acik: ev.target.checked });
+    bildir(r.acik ? "Feride Windows açılışında arka planda başlayacak." : "Windows açılışında başlatma kapatıldı.");
+  } catch (e) { bildir(e.message, 6000); ev.target.checked = !ev.target.checked; }
 });
 
 $("#bilgi-guncelle").addEventListener("click", async () => {

@@ -27,7 +27,7 @@ Betik sırasıyla şunları yapar:
    - `127.0.0.1:8080` üzerinde çalışan bir llama-server ya da FerIDE modelleri varsa onları kullanır.
    - Yoksa llama.cpp (Vulkan) ile Gemma 4 12B Q4_K_M'yi (~7 GB) indirir ve SHA-256 ile doğrular.
 5. UESP wiki'sinin resmi dökümünden yerel ESO bilgi tabanını kurar (~190 MB, ~4 dk).
-6. Masaüstüne ve Başlat menüsüne "Feride Yoldaş" kısayolu ekler, sonra Feride'yi başlatır.
+6. Masaüstüne ve Başlat menüsüne "Feride Yoldaş" kısayolu ekler. Feride'yi Windows açılışında arka planda başlayacak şekilde ayarlar; oyun açılınca çeviriler kendiliğinden hazır olur. Sonra Feride'yi başlatır.
 
 Gözetimsiz kurulum için ortam değişkenleri:
 
@@ -63,6 +63,13 @@ Klasörler:
 
 ## Kullanım
 
+**Otomatik hazırlık (önerilen):** Feride Windows açılışında penceresiz başlar ve oyunu bekler. Kurulum betiği bunu sorar; sonradan Ayarlar → Otomatik hazırlık ya da `python -m feride_yoldas baslangic ac|kapat` ile değiştirilebilir.
+
+- ESO açılınca köprü bağlanır.
+- Çeviri modeli kapalıysa Ayarlar'da seçilen model (ör. Gemma 4 12B) çeviri profilinin portunda kendiliğinden başlatılır. Oyun ekranında "Feride hazır" bildirimi çıkar; ilk NPC konuşmasında Türkçe altyazı hazırdır.
+- Oyun kapandıktan birkaç dakika sonra Feride'nin kendi başlattığı model kapatılır ve GPU belleği boşalır.
+- Masaüstü kısayolu arkada çalışan Feride'nin penceresini açar; ikinci bir kopya başlatmaz.
+
 **Masaüstü penceresi** (Feride Yoldaş kısayolu ya da `Feride.bat`):
 
 - **Sohbet:** NPC konuştukça Türkçe kartlar akar. Kısa yol düğmeleri: Ne yapmalıyım? / Görevlerim: nerede kaldım? / Görevi anlat / Son konuşma / Hikâye özeti / Bu bölge.
@@ -95,7 +102,7 @@ Klasörler:
 - Güncellemek için: Ayarlar → ESO bilgi tabanı, ya da `python -m feride_yoldas bilgi-indir`.
 
 **Diğer komutlar:**
-- `python -m feride_yoldas [baslat|kur|durum|demo|kopru-testi|bilgi-indir|model-baslat <ad>|ayarla <anahtar> <değer>]`
+- `python -m feride_yoldas [baslat|kur|durum|demo|kopru-testi|bilgi-indir|model-baslat <ad>|baslangic ac|kapat|ayarla <anahtar> <değer>]`
 - `demo`: oyun olmadan, örnek veri ve gerçek yerel modelle dener.
 
 ## Testler (oyun gerekmez)
@@ -105,7 +112,7 @@ py -3.12 -m pip install -r requirements-dev.txt
 py -3.12 -m unittest discover -s tests -v
 ```
 
-70 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
+74 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
 - Eklenti gerçek Lua 5.1'de (lupa), ESO API'sini taklit eden katı bir ortamda yüklenir. Olmayan bir API ya da tanımsız bir global kullanılırsa test düşer.
 - Şerit piksele çevrilip Python çözücüsüyle uçtan uca okunur: UI ölçekleri, hücre boyları, gürültü ve ölçülen HDR eğrisiyle.
 - SavedVariables okuyucu, çeviri ve sohbet akışı (sahte yerel sunucuyla), altyazı kuralları, model yöneticisi, UESP ayrıştırıcı ve aşama eşleştirme, kurulum ve yerel sunucu güvenliği de test edilir.

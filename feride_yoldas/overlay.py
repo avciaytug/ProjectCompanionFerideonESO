@@ -320,6 +320,9 @@ class SubtitleOverlay:
                     self.event_until = now + 7
             if now < self.event_until:
                 content = compose_event(last_event, quests, self.app.cache.get)
+        notice = getattr(self.app, "notice", None)
+        if content is None and notice and now < float(notice.get("bitis") or 0):
+            content = {"who": "Feride", "text": notice.get("metin", ""), "opts": [], "pending": False, "key": None}
         if content is None:
             self._hide()
             return

@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import bilgi, clipboard, install, models, persona
+from . import autostart, bilgi, clipboard, install, models, persona
 from .bridge import BridgeReader, png_bytes
 from .config import Settings, data_dir
 from .journal import Journal
@@ -62,9 +62,17 @@ class EventHub:
 
 class FerideApp:
     def __init__(self, settings: Settings | None = None, bridge_source=None, client_factory=LlmClient,
-                 clipboard_fn=clipboard.set_text):
+                 clipboard_fn=clipboard.set_text, game_running_fn=None):
         self.settings = settings or Settings()
         self.clipboard_fn = clipboard_fn
+        if game_running_fn is None:
+            from . import capture
+            game_running_fn = lambda: capture.find_eso_window() is not None  # noqa: E731
+        self.game_running_fn = game_running_fn
+        self.game_running = False
+        self.auto_started: list[int] = []
+        self.notice: dict | None = None
+        self._ensure_lock = threading.Lock()
         self.data = data_dir()
         self.client_factory = client_factory
         self.journal = Journal(self.data / "gunluk.sqlite")
@@ -126,6 +134,100 @@ class FerideApp:
             self.start_bridge()
         threading.Thread(target=self._health_loop, name="feride-saglik", daemon=True).start()
         threading.Thread(target=self._autostart_model, name="feride-model-oto", daemon=True).start()
+        threading.Thread(target=self._game_loop, name="feride-oyun", daemon=True).start()
+
+    # ------------------------------------------------------------ oyun izleyici: oyun açılınca hazırlan
+    def set_notice(self, text: str, seconds: float = 6.0):
+        self.notice = {"metin": text, "bitis": time.time() + seconds}
+        self.hub.publish({"tur": "bildirim", "metin": text})
+
+    def _game_loop(self, interval: float = 3.0):
+        """ESO açılınca çeviri (ve gerekirse sohbet) modelini hazırlar; oyun kapanınca kendi açtıklarını kapatır."""
+        closed_at = None
+        while not self._stop.is_set():
+            try:
+                running = bool(self.game_running_fn())
+            except Exception:  # noqa: BLE001
+                running = False
+            if running and not self.game_running:
+                closed_at = None
+                self.hub.publish({"tur": "oyun_acildi"})
+                threading.Thread(target=self.ensure_models, args=("oyun",), name="feride-hazirla", daemon=True).start()
+            elif not running and self.game_running:
+                closed_at = time.time()
+                self.hub.publish({"tur": "oyun_kapandi"})
+            self.game_running = running
+            wait_min = float(self.settings.get("modeller.kapat_dk", 3) or 0)
+            if closed_at and wait_min > 0 and time.time() - closed_at > wait_min * 60:
+                closed_at = None
+                self.stop_auto_models()
+            self._stop.wait(interval)
+
+    @staticmethod
+    def _free_local_port(url: str) -> int | None:
+        """Profilin adresi 127.0.0.1:<port> ve port boşsa o port (profil aynen çalışsın diye)."""
+        import socket
+        from urllib.parse import urlparse
+
+        u = urlparse(url or "")
+        if (u.hostname or "") not in ("127.0.0.1", "localhost") or not u.port:
+            return None
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", u.port))
+                return u.port
+            except OSError:
+                return None
+
+    def ensure_models(self, reason: str = "") -> list[str]:
+        """Çeviri ve sohbet profilleri kapalıysa ayarlardaki modelleri başlatır. Başlatılanların adlarını döndürür."""
+        started: list[str] = []
+        with self._ensure_lock:
+            for target, key in (("ceviri", "modeller.ceviri_modeli"), ("sohbet", "modeller.otomatik")):
+                name = self.settings.get(key, "") or ""
+                if not name:
+                    continue
+                prof = self.settings.profile(target)
+                try:
+                    if self.client_factory(prof, timeout=5).health().get("ok"):
+                        continue
+                except LlmError:
+                    pass
+                m = self.servers.find(name)
+                if not m:
+                    self.set_notice(f"Model bulunamadı: {name}", 8)
+                    continue
+                label = "Çeviri" if target == "ceviri" else "Sohbet"
+                self.set_notice(f"{label} modeli hazırlanıyor: {m['ad']}…", 60)
+                try:
+                    srv = self.servers.start(m["yol"], port=self._free_local_port(prof.get("base_url", "")))
+                except Exception as e:  # noqa: BLE001
+                    self.set_notice(f"{label} modeli başlatılamadı: {e}", 10)
+                    continue
+                if srv.get("pid") and srv["pid"] not in self.auto_started:
+                    self.auto_started.append(srv["pid"])
+                if srv["base_url"].rstrip("/") != (prof.get("base_url") or "").rstrip("/"):
+                    idx = self._ensure_profile(srv)
+                    self.settings.update({"llm": {f"{target}_profili": idx}})
+                started.append(m["ad"])
+            self.check_health()
+        if started:
+            self.set_notice("Feride hazır: Türkçe çeviri açık.", 6)
+        elif reason == "oyun":
+            ok = (self.health.get("ceviri") or {}).get("ok") or (self.health.get("sohbet") or {}).get("ok")
+            self.set_notice("Feride hazır." if ok else "Feride: çeviri modeli kapalı (Ayarlar > Model).", 6)
+        return started
+
+    def stop_auto_models(self):
+        """Yalnızca Feride'nin oyun için kendi başlattığı model sunucularını kapatır."""
+        for pid in list(self.auto_started):
+            try:
+                self.servers.stop(pid)
+            except Exception:  # noqa: BLE001
+                pass
+            self.auto_started.remove(pid)
+        if self.auto_started == []:
+            self.check_health()
 
     def _autostart_model(self):
         """Sohbet modeli kapalıysa ve kurulumda varsayılan model seçildiyse onu başlatır (sıfırdan kurulum)."""
@@ -515,4 +617,7 @@ class FerideApp:
             "sohbet": {"mesgul": self.chat_busy, "gecmis": self.chat_log[-20:]},
             "ses": {"acik": self.settings.get("ses.acik", False), **tts.available(self.settings.get("ses", {}))},
             "bilgi": self.kb_status(),
+            "oyun_acik": self.game_running,
+            "baslangic": autostart.is_enabled(),
+            "bildirim": self.notice if self.notice and time.time() < self.notice.get("bitis", 0) else None,
         }

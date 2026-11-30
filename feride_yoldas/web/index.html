@@ -104,6 +104,17 @@
       <div id="model-bilgi" class="kucuk"></div>
     </div>
     <div class="kart">
+      <h3>Otomatik hazırlık</h3>
+      <div class="kucuk">Feride Windows açılışında penceresiz başlar ve oyunu bekler. ESO açılınca çeviri modelini kendisi başlatır, Türkçe altyazı hazır olur.</div>
+      <label><input type="checkbox" id="a-baslangic"> Windows açılışında arka planda başlat</label>
+      <label>Oyun açılınca başlatılacak çeviri modeli
+        <select id="a-ceviri-modeli"></select>
+      </label>
+      <label>Oyun kapandıktan sonra bu modeli kapat (dakika, 0: kapatma)
+        <input type="number" id="a-kapat-dk" min="0" max="120" step="1">
+      </label>
+    </div>
+    <div class="kart">
       <h3>Çeviri</h3>
       <label><input type="checkbox" id="a-oto-konusma"> NPC konuşmalarını otomatik çevir</label>
       <label><input type="checkbox" id="a-oto-gorev"> Görev metinlerini otomatik çevir</label>

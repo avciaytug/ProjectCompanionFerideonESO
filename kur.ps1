@@ -9,12 +9,13 @@
 #   4) Yerel model: çalışan bir llama-server / FerIDE modelleri varsa onlar; yoksa llama.cpp (Vulkan) +
 #      Gemma 4 12B (Q4_K_M, ~7 GB, unsloth/gemma-4-12b-it-GGUF) — SHA-256 doğrulamalı
 #   5) Yerel ESO bilgi tabanı: UESP wiki'sinin resmi dökümü (~190 MB, CC BY-SA 2.5)
-#   6) Masaüstü ve Başlat menüsü kısayolu, 7) Feride'yi başlatma
+#   6) Masaüstü/Başlat menüsü kısayolu ve Windows açılışında arka planda başlatma (oyunu bekler;
+#      ESO açılınca çeviri modeli kendiliğinden başlar), 7) Feride'yi başlatma
 #
 # İsteğe bağlı ortam değişkenleri:
 #   FERIDE_YOLDAS_HEDEF   kurulum klasörü (varsayılan: %LOCALAPPDATA%\FerideYoldas)
 #   FERIDE_YOLDAS_EVET    1 ise tüm sorulara "evet" (gözetimsiz kurulum)
-#   FERIDE_YOLDAS_ATLA    atlanacak adımlar, virgülle: python,eklenti,model,bilgi,kisayol,baslat
+#   FERIDE_YOLDAS_ATLA    atlanacak adımlar, virgülle: python,eklenti,model,bilgi,kisayol,baslangic,baslat
 #   FERIDE_YOLDAS_MODEL   indirilecek GGUF dosyası (varsayılan: gemma-4-12b-it-Q4_K_M.gguf)
 #   FERIDE_YOLDAS_KAYNAK  yerel depo klasörü (kur.bat bunu verir; o zaman GitHub'dan indirilmez)
 
@@ -154,6 +155,13 @@ $calisan = $false
 try { $null = Invoke-RestMethod -Uri 'http://127.0.0.1:8080/v1/models' -TimeoutSec 3; $calisan = $true } catch { }
 if ($calisan) {
     Tamam '127.0.0.1:8080 üzerinde çalışan bir model sunucusu bulundu; Feride onu kullanacak.'
+    $hizli = ($Ortam.model | Where-Object { $_ -match 'gemma-4-12b' } | Select-Object -First 1)
+    if ($hizli -and $Ortam.llama) {
+        if (Sor "Çeviriler için hızlı model '$hizli' oyun açılınca kendiliğinden başlatılsın mı?" 'model') {
+            Feride ayarla modeller.ceviri_modeli "$hizli" | Out-Null
+            Tamam "Çeviri modeli: $hizli (oyun açılınca 8082 portunda başlar, oyun kapanınca kapanır)"
+        }
+    }
 } else {
     $modelSayisi = $Ortam.model.Count
     $llama = $Ortam.llama
@@ -229,6 +237,10 @@ if (Sor 'Masaüstü ve Başlat menüsüne "Feride Yoldaş" kısayolu eklensin mi
         $lnk.Save()
     }
     Tamam 'Kısayollar eklendi.'
+}
+if (Sor 'Feride Windows açılışında arka planda (penceresiz) başlasın mı? Oyunu bekler; ESO açılınca çeviriler hazır olur.' 'baslangic') {
+    Feride baslangic ac
+    if ($LASTEXITCODE -eq 0) { Tamam 'Windows açılışında başlatma açık (kapatmak: Feride Ayarlar > Otomatik hazırlık).' }
 }
 
 # ---------------------------------------------------------------- 7) başlat

@@ -65,14 +65,36 @@ def run_until_stopped(app, settings) -> None:
         pass
 
 
+def find_instance(port: int, token: str) -> str | None:
+    """Bu bilgisayarda zaten çalışan Feride (aynı anahtarla yanıt veren yerel sunucu) varsa adresi."""
+    import urllib.request
+
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        req = urllib.request.Request(url + "api/durum", headers={"X-Feride-Anahtar": token})
+        with urllib.request.urlopen(req, timeout=2) as r:
+            return url if r.status == 200 else None
+    except OSError:
+        return None
+
+
 def cmd_start(args) -> int:
     from .app import FerideApp
     from .server import FerideServer, load_token, pick_port
 
     settings = Settings()
+    token = load_token(data_dir() / "anahtar.txt")
+    preferred = args.port or int(settings.get("arayuz.port", 8777))
+    running = find_instance(preferred, token)
+    if running:
+        # Tek örnek: arka planda (Windows açılışında) başlamış Feride'nin penceresini aç
+        print(f"Feride zaten çalışıyor: {running}")
+        if not args.pencere_yok:
+            open_window(running, settings.get("arayuz.tarayici", "edge"))
+        return 0
     app = FerideApp(settings)
-    port = pick_port(args.port or int(settings.get("arayuz.port", 8777)))
-    server = FerideServer(app, port, token=load_token(data_dir() / "anahtar.txt"))
+    port = pick_port(preferred)
+    server = FerideServer(app, port, token=token)
     app.start()
     url = server.url
     print(f"Feride Yoldaş {__version__} çalışıyor: {url}")
@@ -233,6 +255,20 @@ def cmd_env(args) -> int:
     return 0
 
 
+def cmd_autostart(args) -> int:
+    from . import autostart
+    from .config import ROOT
+
+    if args.islem == "ac":
+        link = autostart.enable(ROOT)
+        print(f"Windows açılışında arka planda başlayacak: {link}")
+    elif args.islem == "kapat":
+        print("Kaldırıldı." if autostart.disable() else "Zaten kapalıydı.")
+    else:
+        print("açık" if autostart.is_enabled() else "kapalı")
+    return 0
+
+
 def cmd_set(args) -> int:
     """Ayar yaz:  ayarla modeller.otomatik gemma-4-12b   |   ayarla llm.ceviri_profili 0"""
     import json as _json
@@ -278,8 +314,19 @@ def cmd_bridge_test(args) -> int:
 
 
 def main(argv=None) -> int:
-    logging.basicConfig(level=logging.INFO if os.environ.get("FERIDE_YOLDAS_LOG") else logging.WARNING,
-                        format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    level = logging.INFO if os.environ.get("FERIDE_YOLDAS_LOG") else logging.WARNING
+    fmt = "%(asctime)s %(name)s %(levelname)s %(message)s"
+    if sys.stdout is None or sys.stderr is None:
+        # pythonw (Windows açılışında konsolsuz başlatma): çıktılar ve günlük dosyaya
+        from logging.handlers import RotatingFileHandler
+
+        log_file = data_dir() / "feride.log"
+        sys.stdout = sys.stderr = open(log_file, "a", encoding="utf-8", buffering=1)
+        handler = RotatingFileHandler(log_file.with_suffix(".hata.log"), maxBytes=1_000_000, backupCount=2,
+                                      encoding="utf-8")
+        logging.basicConfig(level=level, format=fmt, handlers=[handler])
+    else:
+        logging.basicConfig(level=level, format=fmt)
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):
@@ -298,6 +345,8 @@ def main(argv=None) -> int:
     p.add_argument("model", help="model adı (parçası) ya da .gguf yolu")
     p.add_argument("--port", type=int, default=0)
     sub.add_parser("ortam", help="kurulum için ortam raporu")
+    p = sub.add_parser("baslangic", help="Windows açılışında arka planda başlatma: ac | kapat | durum")
+    p.add_argument("islem", choices=["ac", "kapat", "durum"])
     p = sub.add_parser("ayarla", help="ayar yaz (ör. modeller.otomatik gemma-4-12b)")
     p.add_argument("anahtar")
     p.add_argument("deger")
@@ -313,7 +362,7 @@ def main(argv=None) -> int:
         return cmd_start(args)
     return {"kur": cmd_install, "durum": cmd_status, "kopru-testi": cmd_bridge_test,
             "demo": cmd_demo, "bilgi-indir": cmd_kb, "model-baslat": cmd_model_start,
-            "ayarla": cmd_set, "ortam": cmd_env}[args.komut](args)
+            "ayarla": cmd_set, "ortam": cmd_env, "baslangic": cmd_autostart}[args.komut](args)
 
 
 if __name__ == "__main__":

@@ -49,7 +49,7 @@ class FakeServers:
 
     def stop(self, pid):
         self.stopped.append(pid)
-        FakeClient.up.discard("http://127.0.0.1:8082/v1")
+        FakeClient.up.clear()
         return True
 
     def listing(self):
@@ -63,11 +63,18 @@ class GameReadinessTests(unittest.TestCase):
         from feride_yoldas.app import FerideApp
         from feride_yoldas.config import Settings
 
-        FakeClient.up = {"http://127.0.0.1:8080/v1"}  # sohbet modeli açık, çeviri (8082) kapalı
+        import socket
+
+        with socket.socket() as s:  # bu makinede boş bir port (8082 gerçek bir sunucuda kullanılıyor olabilir)
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        FakeClient.up = {"http://127.0.0.1:8080/v1"}  # sohbet modeli açık, çeviri kapalı
         settings = Settings()
+        profiles = settings.get("llm.profiller")
+        profiles[1]["base_url"] = f"http://127.0.0.1:{self.port}/v1"
         settings.update({"kopru": {"acik": False}, "katman": {"acik": False},
                          "modeller": {"ceviri_modeli": "gemma-4-12b", "kapat_dk": 0.002},
-                         "llm": {"ceviri_profili": 1}})
+                         "llm": {"ceviri_profili": 1, "profiller": profiles}})
         self.running = False
         self.app = FerideApp(settings, client_factory=FakeClient, game_running_fn=lambda: self.running)
         self.fake = FakeServers()
@@ -86,8 +93,8 @@ class GameReadinessTests(unittest.TestCase):
         self.assertEqual(self.fake.started, [])  # oyun yokken model başlatılmaz
         self.running = True
         self.assertTrue(wait_for(lambda: self.fake.started))
-        # çeviri profilinin portunda (8082) başlatıldı: profil aynen kullanılabilir
-        self.assertEqual(self.fake.started[0], ("C:/m/gemma-4-12b-it-Q8_0.gguf", 8082))
+        # çeviri profilinin kendi portunda başlatıldı: profil aynen kullanılabilir
+        self.assertEqual(self.fake.started[0], ("C:/m/gemma-4-12b-it-Q8_0.gguf", self.port))
         self.assertTrue(wait_for(lambda: self.app.notice and "hazır" in self.app.notice["metin"]))
         self.assertEqual(self.app.settings.get("llm.ceviri_profili"), 1)
         self.running = False  # oyun kapandı: kapat_dk sonra kendi başlattığımız model kapanır
@@ -95,7 +102,7 @@ class GameReadinessTests(unittest.TestCase):
         self.assertEqual(self.app.auto_started, [])
 
     def test_running_translation_model_is_left_alone(self):
-        FakeClient.up.add("http://127.0.0.1:8082/v1")
+        FakeClient.up.add(f"http://127.0.0.1:{self.port}/v1")
         self.assertEqual(self.app.ensure_models("oyun"), [])
         self.assertEqual(self.fake.started, [])
         self.assertIn("hazır", self.app.notice["metin"])

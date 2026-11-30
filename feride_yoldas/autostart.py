@@ -43,6 +43,7 @@ def enable(app_root: Path, folder: Path | None = None, python: str | None = None
     link = link_path(folder)
     link.parent.mkdir(parents=True, exist_ok=True)
     script = (
+        "$ErrorActionPreference = 'Stop'; "
         "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(" + _ps_quote(str(link)) + "); "
         "$s.TargetPath = " + _ps_quote(pythonw_path(python)) + "; "
         "$s.Arguments = '-m feride_yoldas baslat --pencere-yok'; "
@@ -54,7 +55,8 @@ def enable(app_root: Path, folder: Path | None = None, python: str | None = None
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
                        text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if r.returncode != 0 or not link.is_file():
-        raise RuntimeError("Başlangıç kısayolu oluşturulamadı: " + (r.stderr or r.stdout).strip()[:300])
+        detail = ((r.stderr or "") + " " + (r.stdout or "")).strip()[:300]
+        raise RuntimeError(f"Başlangıç kısayolu oluşturulamadı (kod {r.returncode}): {detail or 'çıktı yok'}")
     return link
 
 

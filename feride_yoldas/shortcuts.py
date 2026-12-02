@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
-from .autostart import _ps_quote, pythonw_path
+from . import winlink
+from .autostart import pythonw_path
 
 GAME_LINK = "ESO + Feride.lnk"
 APP_LINK = "Feride Yoldaş.lnk"
@@ -80,22 +80,13 @@ def find_eso_exe() -> Path | None:
     return None
 
 
-def _make_link(link: Path, target: str, args: str, workdir: Path, icon: str, desc: str):
-    script = (
-        "$ErrorActionPreference = 'Stop'; "
-        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(" + _ps_quote(str(link)) + "); "
-        "$s.TargetPath = " + _ps_quote(target) + "; "
-        "$s.Arguments = " + _ps_quote(args) + "; "
-        "$s.WorkingDirectory = " + _ps_quote(str(workdir)) + "; "
-        "$s.IconLocation = " + _ps_quote(icon) + "; "
-        "$s.Description = " + _ps_quote(desc) + "; "
-        "$s.Save()"
-    )
-    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
-                       text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if r.returncode != 0 or not link.is_file():
-        detail = ((r.stderr or "") + " " + (r.stdout or "")).strip()[:300]
-        raise RuntimeError(f"Kısayol oluşturulamadı: {link.name} (kod {r.returncode}): {detail or 'çıktı yok'}")
+def _make_link(link: Path, target: str, args: str, workdir: Path, icon: str, desc: str) -> Path:
+    try:
+        winlink.create(link, target, args, str(workdir), icon=icon, description=desc)
+    except OSError as e:
+        raise RuntimeError(f"Kısayol oluşturulamadı: {link.name}: {e}") from e
+    if not link.is_file():
+        raise RuntimeError(f"Kısayol oluşturulamadı: {link.name}")
     return link
 
 
@@ -106,10 +97,10 @@ def create_desktop(app_root: Path, folder: Path | None = None, python: str | Non
     folder.mkdir(parents=True, exist_ok=True)
     pyw = pythonw_path(python)
     eso = find_eso_exe()
-    feride_icon = f"{ICON},0" if ICON.is_file() else f"{pyw},0"
+    feride_icon = str(ICON) if ICON.is_file() else pyw
     links = [
         _make_link(folder / GAME_LINK, pyw, "-m feride_yoldas baslat --pencere-yok --oyunla --oyunu-ac", app_root,
-                   f"{eso},0" if eso else feride_icon,
+                   str(eso) if eso else feride_icon,
                    "ESO'yu Feride ile başlatır: Türkçe altyazı ve sohbet oyunla birlikte açılır, oyunla kapanır"),
         _make_link(folder / APP_LINK, pyw, "-m feride_yoldas baslat --oyunla", app_root, feride_icon,
                    "Feride Yoldaş penceresini açar (ESO için Türkçe yol arkadaşı)"),

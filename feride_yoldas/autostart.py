@@ -6,7 +6,6 @@ modeli hazırlanır, altyazı katmanı devreye girer. Kısayolu silmek ya da Aya
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -32,31 +31,22 @@ def is_enabled(folder: Path | None = None) -> bool:
     return link_path(folder).is_file()
 
 
-def _ps_quote(s: str) -> str:
-    return "'" + s.replace("'", "''") + "'"
-
-
 def enable(app_root: Path, folder: Path | None = None, python: str | None = None) -> Path:
     """Başlangıç klasörüne kısayol yazar: pythonw -m feride_yoldas baslat --pencere-yok (çalışma klasörü: app_root)."""
     if sys.platform != "win32":
         raise RuntimeError("Yalnızca Windows")
+    from . import winlink
+
     link = link_path(folder)
     link.parent.mkdir(parents=True, exist_ok=True)
-    script = (
-        "$ErrorActionPreference = 'Stop'; "
-        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(" + _ps_quote(str(link)) + "); "
-        "$s.TargetPath = " + _ps_quote(pythonw_path(python)) + "; "
-        "$s.Arguments = '-m feride_yoldas baslat --pencere-yok'; "
-        "$s.WorkingDirectory = " + _ps_quote(str(app_root)) + "; "
-        "$s.WindowStyle = 7; "
-        "$s.Description = 'Feride Yoldas: ESO icin Turkce yol arkadasi (arka planda oyunu bekler)'; "
-        "$s.Save()"
-    )
-    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
-                       text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if r.returncode != 0 or not link.is_file():
-        detail = ((r.stderr or "") + " " + (r.stdout or "")).strip()[:300]
-        raise RuntimeError(f"Başlangıç kısayolu oluşturulamadı (kod {r.returncode}): {detail or 'çıktı yok'}")
+    try:
+        winlink.create(link, pythonw_path(python), "-m feride_yoldas baslat --pencere-yok", str(app_root),
+                       description="Feride Yoldaş: ESO için Türkçe yol arkadaşı (arka planda oyunu bekler)",
+                       show_cmd=winlink.SW_SHOWMINNOACTIVE)
+    except OSError as e:
+        raise RuntimeError(f"Başlangıç kısayolu oluşturulamadı: {e}") from e
+    if not link.is_file():
+        raise RuntimeError("Başlangıç kısayolu oluşturulamadı")
     return link
 
 

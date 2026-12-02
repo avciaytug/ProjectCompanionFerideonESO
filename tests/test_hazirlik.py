@@ -272,31 +272,44 @@ class SteamLibraryTests(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "win32", "yalnız Windows")
 class ShortcutTests(unittest.TestCase):
     def test_desktop_links_start_feride_with_the_game(self):
-        import json
-        import subprocess
-
-        from feride_yoldas import shortcuts
+        from feride_yoldas import shortcuts, winlink
 
         with tempfile.TemporaryDirectory() as d:
             folder = Path(d)
-            try:
-                links = shortcuts.create_desktop(ROOT, folder)
-            except RuntimeError as e:
-                if os.environ.get("GITHUB_ACTIONS"):
-                    self.skipTest(f"CI oturumunda kısayol oluşturulamadı: {e}")
-                raise
+            links = shortcuts.create_desktop(ROOT, folder)
+            # "Feride Yoldaş.lnk" adı aynen (ANSI kod sayfasından geçip "Yoldas" olmadan) yazılmalı
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted([shortcuts.GAME_LINK, shortcuts.APP_LINK]))
             self.assertEqual(sorted(p.name for p in links), sorted([shortcuts.GAME_LINK, shortcuts.APP_LINK]))
-            ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); "
-                  "@{t=$s.TargetPath; a=$s.Arguments; w=$s.WorkingDirectory} | ConvertTo-Json -Compress"
-                  % str(folder / shortcuts.GAME_LINK).replace("'", "''"))
-            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-                               capture_output=True, text=True, timeout=30)
-            info = json.loads(r.stdout)
-            self.assertEqual(Path(info["t"]).name.lower(), Path(shortcuts.pythonw_path()).name.lower())
-            self.assertEqual(info["a"], "-m feride_yoldas baslat --pencere-yok --oyunla --oyunu-ac")
-            self.assertEqual(Path(info["w"]), ROOT)
+            game = winlink.read(folder / shortcuts.GAME_LINK)
+            self.assertEqual(Path(game["hedef"]), Path(shortcuts.pythonw_path()))
+            self.assertEqual(game["argumanlar"], "-m feride_yoldas baslat --pencere-yok --oyunla --oyunu-ac")
+            self.assertEqual(Path(game["klasor"]), ROOT)
+            app = winlink.read(folder / shortcuts.APP_LINK)
+            self.assertEqual(app["argumanlar"], "-m feride_yoldas baslat --oyunla")
+            self.assertEqual(Path(app["simge"]), shortcuts.ICON)
+            self.assertIn("Türkçe", app["aciklama"])
             self.assertEqual(shortcuts.remove_desktop(folder), 2)
             self.assertFalse(any(folder.iterdir()))
+
+
+@unittest.skipUnless(sys.platform == "win32", "yalnız Windows")
+class WinLinkTests(unittest.TestCase):
+    def test_unicode_names_and_fields_round_trip(self):
+        from feride_yoldas import winlink
+
+        with tempfile.TemporaryDirectory() as d:
+            # Ω ve ą Türkçe kod sayfasında da yok: WScript.Shell bunları "?" ve "a" yapıp kaydedemiyordu
+            link = Path(d) / "Feride Yoldaş Ωą.lnk"
+            winlink.create(link, sys.executable, "-m feride_yoldas baslat", d, icon=sys.executable,
+                           description="Türkçe açıklama: ğüşıöç İ Ω", show_cmd=winlink.SW_SHOWMINNOACTIVE)
+            self.assertEqual([p.name for p in Path(d).iterdir()], [link.name])
+            info = winlink.read(link)
+            self.assertEqual(Path(info["hedef"]), Path(sys.executable))
+            self.assertEqual(info["argumanlar"], "-m feride_yoldas baslat")
+            self.assertEqual(Path(info["klasor"]), Path(d))
+            self.assertEqual(info["aciklama"], "Türkçe açıklama: ğüşıöç İ Ω")
+            self.assertEqual(Path(info["simge"]), Path(sys.executable))
+            self.assertEqual(info["pencere"], winlink.SW_SHOWMINNOACTIVE)
 
 
 @unittest.skipUnless(sys.platform == "win32", "yalnız Windows")
@@ -392,13 +405,8 @@ class AutostartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             folder = Path(d)
             self.assertFalse(autostart.is_enabled(folder))
-            try:
-                link = autostart.enable(ROOT, folder)
-            except RuntimeError as e:
-                if os.environ.get("GITHUB_ACTIONS"):
-                    # CI hizmet oturumunda WScript.Shell kısayolu yazılamayabiliyor; masaüstünde doğrulandı
-                    self.skipTest(f"CI oturumunda kısayol oluşturulamadı: {e}")
-                raise
+            link = autostart.enable(ROOT, folder)
+            self.assertEqual([p.name for p in folder.iterdir()], [autostart.LINK_NAME])  # "Yoldaş" aynen
             self.assertTrue(link.is_file())
             self.assertTrue(autostart.is_enabled(folder))
             self.assertTrue(autostart.disable(folder))

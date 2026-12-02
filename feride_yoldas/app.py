@@ -62,15 +62,31 @@ class EventHub:
 
 class FerideApp:
     def __init__(self, settings: Settings | None = None, bridge_source=None, client_factory=LlmClient,
-                 clipboard_fn=clipboard.set_text, game_running_fn=None):
+                 clipboard_fn=clipboard.set_text, game_running_fn=None, eso_process_fn=None):
         self.settings = settings or Settings()
         self.clipboard_fn = clipboard_fn
         if game_running_fn is None:
             from . import capture
             game_running_fn = lambda: capture.find_eso_window() is not None  # noqa: E731
+        if eso_process_fn is None:
+            from . import capture
+            eso_process_fn = capture.eso_processes_running
         self.game_running_fn = game_running_fn
+        self.eso_process_fn = eso_process_fn
         self.game_running = False
+        self.game_seen = False
+        # "oyunla" kipi (masaüstü kısayolları): oyun, ESO başlatıcısı ya da Feride penceresi açık olduğu sürece
+        # çalışır; hepsi kapandıktan exit_grace sonra Feride kendini kapatır. Hiçbiri hiç görülmezse
+        # (ör. Steam açılırken vazgeçildi) game_wait_limit sonra kapanır.
+        self.exit_with_game = False
+        self.exit_grace = 90.0
+        self.game_wait_limit = 15 * 60.0
+        self.alive_at: float | None = None
+        self.on_exit = None              # ana döngüyü bitiren çağrı (__main__ verir)
+        self.exit_reason = ""
+        self.started_at = time.time()
         self.auto_started: list[int] = []
+        self._auto_lock = threading.Lock()
         self.notice: dict | None = None
         self._ensure_lock = threading.Lock()
         self.data = data_dir()
@@ -141,8 +157,21 @@ class FerideApp:
         self.notice = {"metin": text, "bitis": time.time() + seconds}
         self.hub.publish({"tur": "bildirim", "metin": text})
 
+    def request_exit(self, reason: str = ""):
+        """Feride'yi kapatır (oyun kapandı / elle). Kendi başlattığı model sunucularını da kapatır
+        (GPU belleği boşalsın); ana döngü on_exit ile biter."""
+        self.exit_reason = reason
+        if self.auto_started:
+            self.stop_auto_models()
+        if self.on_exit:
+            try:
+                self.on_exit()
+            except Exception:  # noqa: BLE001
+                log.exception("kapanış çağrısı başarısız")
+
     def _game_loop(self, interval: float = 3.0):
-        """ESO açılınca çeviri (ve gerekirse sohbet) modelini hazırlar; oyun kapanınca kendi açtıklarını kapatır."""
+        """ESO açılınca çeviri (ve gerekirse sohbet) modelini hazırlar; oyun kapanınca kendi açtıklarını kapatır.
+        "Oyunla" kipinde oyun, başlatıcı ve Feride penceresi kapandıktan kısa süre sonra Feride de kapanır."""
         closed_at = None
         while not self._stop.is_set():
             try:
@@ -151,6 +180,7 @@ class FerideApp:
                 running = False
             if running and not self.game_running:
                 closed_at = None
+                self.game_seen = True
                 self.hub.publish({"tur": "oyun_acildi"})
                 threading.Thread(target=self.ensure_models, args=("oyun",), name="feride-hazirla", daemon=True).start()
             elif not running and self.game_running:
@@ -161,7 +191,30 @@ class FerideApp:
             if closed_at and wait_min > 0 and time.time() - closed_at > wait_min * 60:
                 closed_at = None
                 self.stop_auto_models()
+            if self.exit_with_game and self._should_exit(running):
+                self.request_exit("oyun kapandı" if self.game_seen else
+                                  ("başlatıcı ya da pencere kapandı" if self.alive_at else "oyun açılmadı"))
+                return
             self._stop.wait(interval)
+
+    def _should_exit(self, game_running: bool) -> bool:
+        """Oyunla kipi: oyun penceresi, ESO süreçleri (başlatıcı/yükleme) ya da açık bir Feride penceresi
+        (canlı olay bağlantısı) varsa sürer."""
+        now = time.time()
+        with self.hub.lock:
+            window_open = bool(self.hub.subs)
+        alive = game_running or window_open
+        if not alive:
+            try:
+                alive = bool(self.eso_process_fn())
+            except Exception:  # noqa: BLE001
+                alive = False
+        if alive:
+            self.alive_at = now
+            return False
+        if self.alive_at is None:
+            return now - self.started_at > self.game_wait_limit
+        return now - self.alive_at > self.exit_grace
 
     @staticmethod
     def _free_local_port(url: str) -> int | None:
@@ -204,8 +257,9 @@ class FerideApp:
                 except Exception as e:  # noqa: BLE001
                     self.set_notice(f"{label} modeli başlatılamadı: {e}", 10)
                     continue
-                if srv.get("pid") and srv["pid"] not in self.auto_started:
-                    self.auto_started.append(srv["pid"])
+                with self._auto_lock:
+                    if srv.get("pid") and srv["pid"] not in self.auto_started:
+                        self.auto_started.append(srv["pid"])
                 if srv["base_url"].rstrip("/") != (prof.get("base_url") or "").rstrip("/"):
                     idx = self._ensure_profile(srv)
                     self.settings.update({"llm": {f"{target}_profili": idx}})
@@ -220,13 +274,14 @@ class FerideApp:
 
     def stop_auto_models(self):
         """Yalnızca Feride'nin oyun için kendi başlattığı model sunucularını kapatır."""
-        for pid in list(self.auto_started):
+        with self._auto_lock:
+            pids, self.auto_started = list(self.auto_started), []
+        for pid in pids:
             try:
                 self.servers.stop(pid)
             except Exception:  # noqa: BLE001
                 pass
-            self.auto_started.remove(pid)
-        if self.auto_started == []:
+        if pids and not self._stop.is_set():
             self.check_health()
 
     def _autostart_model(self):
@@ -275,6 +330,7 @@ class FerideApp:
             pass
         if self.speaker:
             self.speaker.close()
+        self.stop_auto_models()  # Feride kapanırken oyun için başlattığı modeli de kapatır
 
     def close(self):
         """stop() sonrası: veritabanlarını kilit altında kapatır."""

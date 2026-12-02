@@ -9,8 +9,9 @@
 #   4) Yerel model: çalışan bir llama-server / FerIDE modelleri varsa onlar; yoksa llama.cpp (Vulkan) +
 #      Gemma 4 12B (Q4_K_M, ~7 GB, unsloth/gemma-4-12b-it-GGUF) — SHA-256 doğrulamalı
 #   5) Yerel ESO bilgi tabanı: UESP wiki'sinin resmi dökümü (~190 MB, CC BY-SA 2.5)
-#   6) Masaüstü/Başlat menüsü kısayolu ve Windows açılışında arka planda başlatma (oyunu bekler;
-#      ESO açılınca çeviri modeli kendiliğinden başlar), 7) Feride'yi başlatma
+#   6) Masaüstü kısayolları: "ESO + Feride" (oyunu Feride ile açar; Feride oyunla başlar, oyunla kapanır,
+#      ESO açılınca çeviri modeli kendiliğinden başlar) ve "Feride Yoldaş" (pencereyi elle açar)
+#   7) Feride penceresini açma. Windows açılışında hiçbir şey başlatılmaz.
 #
 # İsteğe bağlı ortam değişkenleri:
 #   FERIDE_YOLDAS_HEDEF   kurulum klasörü (varsayılan: %LOCALAPPDATA%\FerideYoldas)
@@ -225,29 +226,25 @@ elseif (Sor 'UESP wikisinin resmi dökümü (~190 MB) indirilip yerel bilgi taba
 
 # ---------------------------------------------------------------- 6) kısayollar
 Baslik '6/7 Kısayollar'
-if (Sor 'Masaüstü ve Başlat menüsüne "Feride Yoldaş" kısayolu eklensin mi?' 'kisayol') {
-    $sh = New-Object -ComObject WScript.Shell
-    $yerler = @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) ''))
-    foreach ($y in $yerler) {
-        $lnk = $sh.CreateShortcut((Join-Path $y 'Feride Yoldaş.lnk'))
-        $lnk.TargetPath = Join-Path $Hedef 'Feride.bat'
-        $lnk.WorkingDirectory = $Hedef
-        $lnk.WindowStyle = 7
-        $lnk.Description = 'Feride Yoldaş — ESO için Türkçe yol arkadaşı'
-        $lnk.Save()
-    }
-    Tamam 'Kısayollar eklendi.'
+if (Sor 'Masaüstüne "ESO + Feride" (oyunu Feride ile açar) ve "Feride Yoldaş" kısayolları eklensin mi?' 'kisayol') {
+    Feride kisayollar
+    if ($LASTEXITCODE -eq 0) { Tamam 'Kısayollar eklendi. Oyunu "ESO + Feride" ile açın; Feride oyunla başlar, oyunla kapanır.' }
+    else { Uyari 'Kısayollar eklenemedi.' }
 }
-if (Sor 'Feride Windows açılışında arka planda (penceresiz) başlasın mı? Oyunu bekler; ESO açılınca çeviriler hazır olur.' 'baslangic') {
-    Feride baslangic ac
-    if ($LASTEXITCODE -eq 0) { Tamam 'Windows açılışında başlatma açık (kapatmak: Feride Ayarlar > Otomatik hazırlık).' }
+# Eski sürüm Windows açılışında başlatıyorduysa: artık gerek yok (Feride oyunla başlar)
+if (((Feride baslangic durum) -join '') -eq 'açık') {
+    if (Sor 'Eski kurulum Feride''yi Windows açılışında arka planda başlatıyor. Artık oyunla başladığı için bu kapatılsın mı?' 'baslangic') {
+        Feride baslangic kapat
+    }
 }
 
 # ---------------------------------------------------------------- 7) başlat
 Baslik '7/7 Başlat'
 Write-Host ''
-Write-Host 'Kurulum tamam. Oyunda: karakter ekranındaki Eklentiler menüsünde "Feride Yoldas" açık olsun; oyunda /feride yazın.' -ForegroundColor Cyan
+Write-Host 'Kurulum tamam. Oyunu masaüstündeki "ESO + Feride" kısayoluyla açın; karakter ekranındaki Eklentiler menüsünde "Feride Yoldas" açık olsun.' -ForegroundColor Cyan
 Write-Host "Yardım ve oyun içi deneme adımları: $Hedef\README.md"
-if (Sor 'Feride şimdi başlatılsın mı?' 'baslat') {
-    Start-Process -FilePath (Join-Path $Hedef 'Feride.bat') -WorkingDirectory $Hedef -WindowStyle Minimized
+if (Sor 'Feride penceresi şimdi açılsın mı?' 'baslat') {
+    $pyw = Join-Path (Split-Path $PyExe) 'pythonw.exe'
+    if (-not (Test-Path $pyw)) { $pyw = $PyExe }
+    Start-Process -FilePath $pyw -ArgumentList '-m', 'feride_yoldas', 'baslat', '--oyunla' -WorkingDirectory $Hedef
 }

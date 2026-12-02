@@ -221,6 +221,14 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     autostart.disable()
                 return self._json({"acik": autostart.is_enabled()})
+            if path == "/api/kisayollar":
+                from . import shortcuts
+                from .config import ROOT
+                links = shortcuts.create_desktop(ROOT)
+                return self._json({"ok": True, "kisayollar": [str(p) for p in links]})
+            if path == "/api/kapat":
+                threading.Timer(0.3, app.request_exit, args=("elle",)).start()  # önce yanıt gitsin
+                return self._json({"ok": True})
             if path == "/api/modeller/hazirla":
                 threading.Thread(target=app.ensure_models, args=("elle",), daemon=True).start()
                 return self._json({"ok": True})

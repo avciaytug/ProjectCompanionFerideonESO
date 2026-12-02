@@ -79,6 +79,49 @@ def find_eso_window() -> int | None:
     return hwnd or None
 
 
+# Steam'den açılışta sıra: zosSteamStarter -> ZOS başlatıcısı (yama, giriş) -> eso64 (oyun penceresi sonra gelir)
+ESO_PROCESSES = frozenset({"eso64.exe", "eso.exe", "bethesda.net_launcher.exe", "zossteamstarter.exe"})
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [("dwSize", W.DWORD), ("cntUsage", W.DWORD), ("th32ProcessID", W.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", W.DWORD), ("cntThreads", W.DWORD),
+                ("th32ParentProcessID", W.DWORD), ("pcPriClassBase", ctypes.c_long), ("dwFlags", W.DWORD),
+                ("szExeFile", ctypes.c_wchar * 260)]
+
+
+def process_names() -> set[str]:
+    """Çalışan süreçlerin dosya adları (küçük harf), Görev Yöneticisi'nin listesi gibi.
+    Yalnızca ad okunur: hiçbir sürecin belleğine dokunulmaz."""
+    if not IS_WINDOWS:
+        return set()
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = W.HANDLE
+    k32.CreateToolhelp32Snapshot.argtypes = [W.DWORD, W.DWORD]
+    k32.Process32FirstW.argtypes = [W.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+    k32.Process32NextW.argtypes = [W.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+    k32.CloseHandle.argtypes = [W.HANDLE]
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if not snap or snap == W.HANDLE(-1).value:
+        return set()
+    names: set[str] = set()
+    try:
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            names.add(entry.szExeFile.lower())
+            ok = k32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snap)
+    return names
+
+
+def eso_processes_running() -> bool:
+    """ESO başlatıcısı ya da oyun süreci çalışıyor mu (pencere henüz yokken de: yama, giriş, yükleme)."""
+    return bool(process_names() & ESO_PROCESSES)
+
+
 def client_rect(hwnd) -> tuple[int, int, int, int] | None:
     """İstemci alanının ekran konumu ve boyu (fiziksel piksel)."""
     rc = W.RECT()

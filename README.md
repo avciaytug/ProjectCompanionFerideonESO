@@ -27,7 +27,7 @@ Betik sırasıyla şunları yapar:
    - `127.0.0.1:8080` üzerinde çalışan bir llama-server ya da FerIDE modelleri varsa onları kullanır.
    - Yoksa llama.cpp (Vulkan) ile Gemma 4 12B Q4_K_M'yi (~7 GB) indirir ve SHA-256 ile doğrular.
 5. UESP wiki'sinin resmi dökümünden yerel ESO bilgi tabanını kurar (~190 MB, ~4 dk).
-6. Masaüstüne ve Başlat menüsüne "Feride Yoldaş" kısayolu ekler. Feride'yi Windows açılışında arka planda başlayacak şekilde ayarlar; oyun açılınca çeviriler kendiliğinden hazır olur. Sonra Feride'yi başlatır.
+6. Masaüstüne iki kısayol koyar: **ESO + Feride** (oyunu Feride ile birlikte açar) ve **Feride Yoldaş** (Feride penceresini açar). Windows açılışında hiçbir şey başlatılmaz.
 
 Gözetimsiz kurulum için ortam değişkenleri:
 
@@ -63,20 +63,23 @@ Klasörler:
 
 ## Kullanım
 
-**Otomatik hazırlık (önerilen):** Feride Windows açılışında penceresiz başlar ve oyunu bekler. Kurulum betiği bunu sorar; sonradan Ayarlar → Otomatik hazırlık ya da `python -m feride_yoldas baslangic ac|kapat` ile değiştirilebilir.
+**Oyunu "ESO + Feride" kısayoluyla açın (önerilen).** Feride penceresiz başlar ve oyunu Steam'den açar:
 
-- ESO açılınca köprü bağlanır.
+- Steam ve ESO başlatıcısı (yama, giriş) boyunca Feride bekler. Oyun penceresi açılınca köprü bağlanır.
 - Çeviri modeli kapalıysa Ayarlar'da seçilen model (ör. Gemma 4 12B) çeviri profilinin portunda kendiliğinden başlatılır. Oyun ekranında "Feride hazır" bildirimi çıkar; ilk NPC konuşmasında Türkçe altyazı hazırdır.
-- Oyun kapandıktan birkaç dakika sonra Feride'nin kendi başlattığı model kapatılır ve GPU belleği boşalır.
-- Masaüstü kısayolu arkada çalışan Feride'nin penceresini açar; ikinci bir kopya başlatmaz.
+- Altyazı ve sohbet katmanları yalnızca oyun öndeyken görünür; görev çubuğunda yer almazlar.
+- Oyun, başlatıcı ve Feride penceresi kapandıktan 90 sn sonra Feride kendini kapatır; kendi başlattığı modeli de kapatır, GPU belleği boşalır. Oyun hiç açılmazsa 15 dk sonra kapanır.
+- Windows açılışında hiçbir şey başlamaz. Eski sürümden kalan açılış kısayolunu kaldırmak için: `python -m feride_yoldas baslangic kapat`.
 
-**Masaüstü penceresi** (Feride Yoldaş kısayolu ya da `Feride.bat`):
+Kısayollar silindiyse: Ayarlar → Oyunla birlikte başlatma → "Masaüstü kısayollarını oluştur", ya da `python -m feride_yoldas kisayollar`. Oyunu başka bir yoldan açmak için `python -m feride_yoldas ayarla oyun.baslatici "<exe ya da steam:// adresi>"`.
+
+**Masaüstü penceresi** ("Feride Yoldaş" kısayolu; Feride zaten çalışıyorsa yalnızca penceresini açar, ikinci kopya başlatmaz):
 
 - **Sohbet:** NPC konuştukça Türkçe kartlar akar. Kısa yol düğmeleri: Ne yapmalıyım? / Görevlerim: nerede kaldım? / Görevi anlat / Son konuşma / Hikâye özeti / Bu bölge.
 - **Model:** Sohbetin üstündeki listede FerIDE'de ve Feride'de kurulu GGUF modelleri görünür. Kapalı bir modeli seçince yerel llama-server ile başlatılır; bellek yetmiyorsa Feride uyarır.
 - **Görevler:** Görevlerin Türkçesi ve Feride ipucu. Her görevde "Nerede kalmıştım? Devam et" düğmesi var.
 - **Günlük:** Olaylar, kitaplar ve NPC sözleri.
-- **Ayarlar:** Model profilleri, çeviri, altyazı katmanı, ses, köprü teşhisi, eklenti kurulumu ve UESP bilgi tabanı güncellemesi.
+- **Ayarlar:** Model profilleri, çeviri, altyazı katmanı, ses, köprü teşhisi, eklenti kurulumu, UESP bilgi tabanı güncellemesi, masaüstü kısayolları ve "Feride'yi kapat".
 
 **Oyun içi panel** (`/feride` ya da Ayarlar → Tuşlar → Feride Yoldas):
 
@@ -102,7 +105,9 @@ Klasörler:
 - Güncellemek için: Ayarlar → ESO bilgi tabanı, ya da `python -m feride_yoldas bilgi-indir`.
 
 **Diğer komutlar:**
-- `python -m feride_yoldas [baslat|kur|durum|demo|kopru-testi|bilgi-indir|model-baslat <ad>|baslangic ac|kapat|ayarla <anahtar> <değer>]`
+- `python -m feride_yoldas [baslat|kur|durum|demo|kopru-testi|bilgi-indir|model-baslat <ad>|kisayollar|kapat|baslangic ac|kapat|durum|ayarla <anahtar> <değer>]`
+- `baslat --oyunla --oyunu-ac --pencere-yok`: "ESO + Feride" kısayolunun yaptığı. `--oyunla` olmadan (ör. `Feride.bat`) Feride Ctrl+C ya da "Feride'yi kapat" ile kapanana dek çalışır.
+- `kapat`: çalışan Feride'yi kapatır. `baslangic ac`: isterseniz Windows açılışında arka planda başlatır (varsayılan kapalı).
 - `demo`: oyun olmadan, örnek veri ve gerçek yerel modelle dener.
 
 ## Testler (oyun gerekmez)
@@ -112,20 +117,21 @@ py -3.12 -m pip install -r requirements-dev.txt
 py -3.12 -m unittest discover -s tests -v
 ```
 
-74 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
+86 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
 - Eklenti gerçek Lua 5.1'de (lupa), ESO API'sini taklit eden katı bir ortamda yüklenir. Olmayan bir API ya da tanımsız bir global kullanılırsa test düşer.
 - Şerit piksele çevrilip Python çözücüsüyle uçtan uca okunur: UI ölçekleri, hücre boyları, gürültü ve ölçülen HDR eğrisiyle.
-- SavedVariables okuyucu, çeviri ve sohbet akışı (sahte yerel sunucuyla), altyazı kuralları, model yöneticisi, UESP ayrıştırıcı ve aşama eşleştirme, kurulum ve yerel sunucu güvenliği de test edilir.
+- SavedVariables okuyucu, çeviri ve sohbet akışı (sahte yerel sunucuyla), altyazı kuralları, model yöneticisi, UESP ayrıştırıcı ve aşama eşleştirme, kurulum, yerel sunucu güvenliği, masaüstü kısayolları, katman pencerelerinin tıklama geçiren stili ve "oyunla" kipinin kapanma kuralları da test edilir.
 
 ## Oyunda deneme adımları
 
 1. Karakter ekranında **Eklentiler** menüsünde "Feride Yoldas" açık olsun. Oyun açıkken güncellendiyse `/reloadui` yapın.
 2. **Lua hata penceresi çıkmamalı.** Sol üst köşedeki şerit yalnızca veri giderken kısa anlarda görünür.
-3. Feride'yi başlatın. Pencerede "Oyun: canlı" (yeşil) işaretini görmelisiniz. Oyunda `/feride test` → pencerede "Köprü testi alındı" çıkmalı.
+3. Oyunu masaüstündeki "ESO + Feride" kısayoluyla açın. Oyuna girince ekranda kısa bir "Feride hazır" bildirimi çıkmalı. "Feride Yoldaş" kısayoluyla pencereyi açarsanız "Oyun: canlı" (yeşil) işaretini görmelisiniz. Oyunda `/feride test` → pencerede "Köprü testi alındı" çıkmalı.
 4. Bir NPC ile konuşun: ekranın altında Türkçe altyazı belirmeli, NPC'den uzaklaşınca kaybolmalı ve kendiliğinden geri gelmemeli.
 5. `/feride` → Sohbet → "Şimdi ne yapmalıyım?" yazın: yanıt panelin içinde akmalı.
 6. Masaüstünde "Görevlerim: nerede kaldım?" düğmesine basın: görevler bölge bölge, şu anki aşamalarıyla özetlenmeli.
-7. Sorun olursa Ayarlar → Veri köprüsü önizlemesine ve hata satırına bakın.
+7. Oyunu kapatın: 90 sn içinde Feride de kapanmalı (`python -m feride_yoldas kapat` "Çalışan Feride yok" demeli).
+8. Sorun olursa Ayarlar → Veri köprüsü önizlemesine ve hata satırına, ya da `veri\feride.log` dosyasına bakın.
 
 ## Bilinen sınırlar
 

@@ -103,23 +103,60 @@ def panel_chat_rect(panel: dict | None, now: float) -> tuple[int, int, int, int]
     return x, y, w, h
 
 
-def _click_through(widget):
-    """Pencereyi tıklamaları geçiren, odak çalmayan, en üstte duran katman yapar (Windows)."""
+GWL_EXSTYLE = -20
+WS_EX_TOOLWINDOW = 0x80  # görev çubuğunda ve Alt+Tab'da yok
+WS_EX_APPWINDOW = 0x40000  # görev çubuğu düğmesi: kaldırılır
+# LAYERED | TRANSPARENT (tıklamalar oyuna geçer) | TOOLWINDOW | NOACTIVATE (odak çalmaz) | TOPMOST
+OVERLAY_EX = 0x80000 | 0x20 | WS_EX_TOOLWINDOW | 0x08000000 | 0x8
+_U32 = None
+
+
+def _user32():
+    global _U32
+    if _U32 is None:
+        import ctypes
+
+        u = ctypes.WinDLL("user32")
+        u.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        u.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        u.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+        u.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+        u.GetParent.restype = ctypes.c_void_p
+        u.GetParent.argtypes = [ctypes.c_void_p]
+        u.IsWindowVisible.argtypes = [ctypes.c_void_p]
+        u.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        _U32 = u
+    return _U32
+
+
+def overlay_style(widget) -> int | None:
+    """Tk sarmalayıcı penceresinin genişletilmiş stili (Windows; test ve teşhis için)."""
     if sys.platform != "win32":
         return None
-    import ctypes
+    u = _user32()
+    hwnd = u.GetParent(widget.winfo_id()) or widget.winfo_id()
+    return u.GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & 0xFFFFFFFF
 
-    user32 = ctypes.windll.user32
-    hwnd = user32.GetParent(widget.winfo_id()) or widget.winfo_id()
-    GWL_EXSTYLE = -20
-    flags = 0x80000 | 0x20 | 0x80 | 0x08000000 | 0x8  # LAYERED|TRANSPARENT|TOOLWINDOW|NOACTIVATE|TOPMOST
-    get = user32.GetWindowLongPtrW
-    setl = user32.SetWindowLongPtrW
-    get.restype = ctypes.c_ssize_t
-    get.argtypes = [ctypes.c_void_p, ctypes.c_int]
-    setl.restype = ctypes.c_ssize_t
-    setl.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
-    setl(hwnd, GWL_EXSTYLE, get(hwnd, GWL_EXSTYLE) | flags)
+
+def _click_through(widget):
+    """Pencereyi tıklamaları geçiren, odak çalmayan, görev çubuğunda görünmeyen, en üstte duran katman yapar.
+
+    Tk, -alpha ilk kez verildiğinde genişletilmiş stili kendi değerine sıfırlar; bu yüzden _prepare önce
+    saydamlığı verir, sonra bunu çağırır. Göster/gizle sırasında da çağrılır: stil bir yerde silindiyse yeniden
+    verilir; araç penceresi bayrağı görünür pencereden gittiyse gizle-göster ile görev çubuğu düğmesi kalkar."""
+    if sys.platform != "win32":
+        return None
+    u = _user32()
+    hwnd = u.GetParent(widget.winfo_id()) or widget.winfo_id()
+    cur = u.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+    want = (cur | OVERLAY_EX) & ~WS_EX_APPWINDOW
+    if want != cur:
+        cycle = bool(u.IsWindowVisible(hwnd)) and not (cur & WS_EX_TOOLWINDOW)
+        if cycle:
+            u.ShowWindow(hwnd, 0)  # SW_HIDE
+        u.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want)
+        if cycle:
+            u.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
     return hwnd
 
 
@@ -142,8 +179,9 @@ class SubtitleOverlay:
         self.who.pack(fill="x")
         self.text.pack(fill="x", pady=(4, 0))
         self.opts.pack(fill="x", pady=(6, 0))
-        # oyun içi panelin üstündeki sohbet penceresi
+        # oyun içi panelin üstündeki sohbet penceresi (görev çubuğunda hiç görünmesin diye önce gizli kurulur)
         self.chat = tk.Toplevel(self.root)
+        self.chat.withdraw()
         self.chat.title("Feride sohbet")
         self._style_window(self.chat, PANEL_BG)
         self.chat_text = tk.Text(self.chat, bg=PANEL_BG, fg=TEXT, bd=0, highlightthickness=0, wrap="word",
@@ -172,11 +210,15 @@ class SubtitleOverlay:
         win.configure(bg=bg)
 
     def _prepare(self, win):
+        # Pencere gizliyken kurulur, ilk kez ancak stil verildikten sonra gösterilir: araç penceresi (görev
+        # çubuğunda ve Alt+Tab'da yok), tıklamaları geçirir, odak çalmaz. Sıra önemli: önce saydamlık
+        # (Tk ilk -alpha'da stili sıfırlar), sonra stil. Gizlemek = saydamlık 0 + ekran dışı.
+        win.withdraw()
+        win.attributes("-alpha", 0.0)
         win.geometry("10x10+-3000+-3000")
         win.update_idletasks()
         _click_through(win)
-        win.attributes("-alpha", 0.0)
-        win.deiconify()  # NOACTIVATE: oyunun odağı çalınmaz
+        win.deiconify()
 
     def _game_rect(self):
         from . import capture
@@ -231,6 +273,7 @@ class SubtitleOverlay:
         if not self.shown:
             self.root.attributes("-alpha", float(self.settings.get("katman.saydamlik", 0.9) or 0.9))
             self.root.attributes("-topmost", True)
+            _click_through(self.root)  # stil sağlam mı (tıklama geçirme, görev çubuğunda yok)
             self.shown = True
 
     def _hide(self):
@@ -261,6 +304,7 @@ class SubtitleOverlay:
         if not self.chat_shown:
             self.chat.attributes("-alpha", 0.96)
             self.chat.attributes("-topmost", True)
+            _click_through(self.chat)
             self.chat_shown = True
 
     def _hide_chat(self):

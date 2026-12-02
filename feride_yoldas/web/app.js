@@ -671,6 +671,18 @@ $("#kaydet").addEventListener("click", async () => {
   } catch (e) { bildir("Kaydedilemedi: " + e.message); }
 });
 
+$("#kisayollar").addEventListener("click", async () => {
+  try {
+    await api("/api/kisayollar", {});
+    bildir("Masaüstüne 'ESO + Feride' ve 'Feride Yoldaş' kısayolları eklendi.", 6000);
+  } catch (e) { bildir(e.message, 8000); }
+});
+
+$("#feride-kapat").addEventListener("click", async () => {
+  if (!confirm("Feride kapatılsın mı? (Altyazı ve sohbet katmanları da kapanır.)")) return;
+  try { await api("/api/kapat", {}); bildir("Feride kapanıyor…"); } catch (e) { bildir(e.message, 6000); }
+});
+
 $("#a-baslangic").addEventListener("change", async (ev) => {
   try {
     const r = await api("/api/baslangic", { acik: ev.target.checked });

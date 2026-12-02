@@ -46,21 +46,41 @@ def open_window(url: str, mode: str = "edge") -> str:
     return "tarayici"
 
 
+ESO_STEAM_URL = "steam://rungameid/306130"
+
+
+def launch_game(settings) -> str:
+    """Oyunu başlatır (varsayılan: Steam). Oyun zaten açıksa dokunmaz."""
+    from . import capture
+
+    if capture.find_eso_window():
+        return "zaten açık"
+    target = (settings.get("oyun.baslatici", "") or ESO_STEAM_URL).strip()
+    if target.lower().startswith(("steam://", "http://", "https://")) or not Path(target).suffix:
+        os.startfile(target)  # noqa: S606 - kullanıcının oyun başlatıcısı
+    else:
+        subprocess.Popen([target], cwd=str(Path(target).parent))
+    return target
+
+
 def run_until_stopped(app, settings) -> None:
-    """Ana iş parçacığı: altyazı katmanı açıksa onun döngüsü, değilse bekleme (Ctrl+C ile çıkış)."""
-    if settings.get("katman.acik", True):
+    """Ana iş parçacığı: altyazı katmanı açıksa onun döngüsü, değilse bekleme (Ctrl+C ya da app.request_exit)."""
+    stop = threading.Event()
+    if settings.get("katman.acik", True) or settings.get("katman.sohbet", True):
         try:
             from .overlay import SubtitleOverlay
             overlay = SubtitleOverlay(app)
         except Exception as e:  # noqa: BLE001 - tkinter yoksa uygulama yine çalışır
             print(f"Altyazı katmanı açılamadı: {e}")
         else:
-            print("Türkçe altyazı katmanı açık (NPC konuşmalarında ekranın altında görünür).")
+            app.on_exit = overlay.stop
+            print("Türkçe altyazı katmanı hazır (oyunda NPC konuşurken ekranın altında görünür).")
             overlay.run()
             return
+    app.on_exit = stop.set
     try:
-        while True:
-            time.sleep(1)
+        while not stop.wait(1):
+            pass
     except KeyboardInterrupt:
         pass
 
@@ -86,13 +106,20 @@ def cmd_start(args) -> int:
     token = load_token(data_dir() / "anahtar.txt")
     preferred = args.port or int(settings.get("arayuz.port", 8777))
     running = find_instance(preferred, token)
+    if getattr(args, "oyunu_ac", False):
+        try:
+            print(f"Oyun başlatılıyor: {launch_game(settings)}")
+        except OSError as e:  # Steam yoksa ya da başlatıcı yolu yanlışsa Feride yine açılır
+            logging.getLogger("feride").warning("Oyun başlatılamadı: %s", e)
+            print(f"Oyun başlatılamadı: {e} (Ayarlar: oyun.baslatici)")
     if running:
-        # Tek örnek: arka planda (Windows açılışında) başlamış Feride'nin penceresini aç
+        # Tek örnek: zaten çalışan Feride'nin penceresini aç (ikinci kopya başlatma)
         print(f"Feride zaten çalışıyor: {running}")
         if not args.pencere_yok:
             open_window(running, settings.get("arayuz.tarayici", "edge"))
         return 0
     app = FerideApp(settings)
+    app.exit_with_game = bool(getattr(args, "oyunla", False))
     port = pick_port(preferred)
     server = FerideServer(app, port, token=token)
     app.start()
@@ -106,10 +133,11 @@ def cmd_start(args) -> int:
     if not args.pencere_yok:
         how = open_window(url, settings.get("arayuz.tarayici", "edge"))
         print("Pencere açıldı." if how == "edge" else "Tarayıcıda açıldı.")
-    print("Kapatmak için bu pencerede Ctrl+C.")
+    print("Oyunla birlikte çalışıyor; oyun ve Feride penceresi kapanınca Feride de kapanır." if app.exit_with_game
+          else "Kapatmak için bu pencerede Ctrl+C (ya da Feride penceresinde Ayarlar > Feride'yi kapat).")
     try:
         run_until_stopped(app, settings)
-        print("Kapatılıyor...")
+        print(f"Kapatılıyor... {app.exit_reason}".strip())
     finally:
         server.shutdown()
         app.stop()
@@ -269,6 +297,39 @@ def cmd_autostart(args) -> int:
     return 0
 
 
+def cmd_stop(args) -> int:
+    """Çalışan Feride'yi kapatır."""
+    import urllib.request
+
+    from .server import load_token
+
+    settings = Settings()
+    port = int(settings.get("arayuz.port", 8777))
+    token = load_token(data_dir() / "anahtar.txt")
+    if not find_instance(port, token):
+        print("Çalışan Feride yok.")
+        return 0
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/kapat", data=b"{}", method="POST",
+                                 headers={"X-Feride-Anahtar": token, "Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=5).read()
+    except OSError as e:  # eski sürüm (uç nokta yok) ya da bağlantı koptu
+        print(f"Feride kapatılamadı: {e}. Görev Yöneticisi'nden pythonw.exe (feride_yoldas) sürecini kapatın.")
+        return 1
+    print("Feride kapatılıyor.")
+    return 0
+
+
+def cmd_shortcuts(args) -> int:
+    """Masaüstüne 'ESO + Feride' ve 'Feride Yoldaş' kısayollarını koyar."""
+    from . import shortcuts
+    from .config import ROOT
+
+    for link in shortcuts.create_desktop(ROOT):
+        print(f"Kısayol: {link}")
+    return 0
+
+
 def cmd_set(args) -> int:
     """Ayar yaz:  ayarla modeller.otomatik gemma-4-12b   |   ayarla llm.ceviri_profili 0"""
     import json as _json
@@ -336,6 +397,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("baslat", help="uygulamayı başlat (varsayılan)")
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--pencere-yok", action="store_true", help="pencere açma, yalnız sunucu")
+    p.add_argument("--oyunla", action="store_true",
+                   help="oyun, ESO başlatıcısı ve Feride penceresi kapanınca Feride de kendini kapatsın")
+    p.add_argument("--oyunu-ac", action="store_true", help="oyunu da başlat (varsayılan: Steam)")
     p = sub.add_parser("kur", help="eklentiyi ESO AddOns klasörüne kur")
     p.add_argument("--evet", action="store_true", help="onay sormadan kur")
     p.add_argument("--eskiyi-tasi", action="store_true", help="eski FerIDEAssistant eklentisini yedeğe taşı")
@@ -347,6 +411,8 @@ def main(argv=None) -> int:
     sub.add_parser("ortam", help="kurulum için ortam raporu")
     p = sub.add_parser("baslangic", help="Windows açılışında arka planda başlatma: ac | kapat | durum")
     p.add_argument("islem", choices=["ac", "kapat", "durum"])
+    sub.add_parser("kisayollar", help="masaüstüne 'ESO + Feride' ve 'Feride Yoldaş' kısayollarını koy")
+    sub.add_parser("kapat", help="çalışan Feride'yi kapat")
     p = sub.add_parser("ayarla", help="ayar yaz (ör. modeller.otomatik gemma-4-12b)")
     p.add_argument("anahtar")
     p.add_argument("deger")
@@ -358,11 +424,12 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if args.komut in (None, "baslat"):
         if args.komut is None:
-            args.port, args.pencere_yok = 0, False
+            args.port, args.pencere_yok, args.oyunla, args.oyunu_ac = 0, False, False, False
         return cmd_start(args)
     return {"kur": cmd_install, "durum": cmd_status, "kopru-testi": cmd_bridge_test,
             "demo": cmd_demo, "bilgi-indir": cmd_kb, "model-baslat": cmd_model_start,
-            "ayarla": cmd_set, "ortam": cmd_env, "baslangic": cmd_autostart}[args.komut](args)
+            "ayarla": cmd_set, "ortam": cmd_env, "baslangic": cmd_autostart, "kisayollar": cmd_shortcuts,
+            "kapat": cmd_stop}[args.komut](args)
 
 
 if __name__ == "__main__":

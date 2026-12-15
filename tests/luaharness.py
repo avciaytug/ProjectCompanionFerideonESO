@@ -60,7 +60,7 @@ def manifest_files() -> list[str]:
 
 class AddonHarness:
     def __init__(self, fixture: dict | None = None, ui_scale: float = 1.0, strict: bool = True,
-                 extra_lua: str | None = None, saved_variables: dict | None = None):
+                 extra_lua: str | None = None, saved_variables: dict | None = None, skip_files: tuple = ()):
         if lua51 is None:
             raise RuntimeError("lupa yok")
         self.lua = lua51.LuaRuntime(unpack_returned_tuples=True)
@@ -76,6 +76,8 @@ class AddonHarness:
         if strict:
             self.mock.Strict()
         for name in manifest_files():
+            if name in skip_files:
+                continue
             path = ADDON / name
             if name.lower().endswith(".lua"):
                 src = path.read_text(encoding="utf-8")

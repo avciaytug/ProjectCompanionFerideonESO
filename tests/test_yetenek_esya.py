@@ -265,6 +265,19 @@ class TooltipTests(unittest.TestCase):
         self.assertEqual(texts(tt), [])
         self.assertGreaterEqual(h.FY.errorCount, 1)
 
+    def test_addon_works_when_old_file_list_skips_tooltips(self):
+        # Oyun açıkken güncellenip yalnızca /reloadui yapılırsa ESO eski dosya listesini kullanır:
+        # yeni Main.lua, Tooltips.lua olmadan da hatasız çalışmalı.
+        h = AddonHarness(skip_files=("src/Tooltips.lua",))
+        h.fire("EVENT_ADD_ON_LOADED", "FerideYoldas")
+        h.fire("EVENT_PLAYER_ACTIVATED", True)
+        msgs = h.run_bridge(12000)
+        self.assertTrue(any(m.get("t") == "hello" for m in msgs))
+        h.slash("durum")
+        h.slash("kutu kapat")
+        h.fire("EVENT_INVENTORY_SINGLE_SLOT_UPDATE", h.G.BAG_BACKPACK, 0, True)
+        self.assertIsNone(h.FY.errorCount, h.FY.lastError)
+
     def test_sade_letters(self):
         h = harness()
         h.fire("EVENT_ADD_ON_LOADED", "FerideYoldas")

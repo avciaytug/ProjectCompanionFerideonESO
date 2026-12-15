@@ -1,7 +1,19 @@
 -- Feride Yoldas: olaylar, SavedVariables anlik goruntusu ve sohbet komutlari.
 
 local FY = FerideYoldas
-local Collect, Bridge, Panel, Tooltips = FY.Collect, FY.Bridge, FY.Panel, FY.Tooltips
+local Collect, Bridge, Panel = FY.Collect, FY.Bridge, FY.Panel
+
+-- Tooltips.lua yuklenmediyse (or. eklenti oyun acikken guncellendi ve yalnizca /reloadui yapildi: ESO dosya
+-- listesini oyun acilisinda okur) eklentinin geri kalani calissin diye etkisiz yedek.
+local Tooltips = FY.Tooltips or {
+    pendingCount = 0,
+    Init = function() end,
+    SendChunk = function() return false end,
+    QueueScan = function() end,
+    StopScan = function() end,
+    CheckLink = function() end,
+    OutboxLeft = function() return 0 end,
+}
 
 FY.defaults = {
     kopru = true,      -- piksel koprusu acik mi

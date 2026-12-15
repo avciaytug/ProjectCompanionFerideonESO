@@ -227,12 +227,14 @@ class AppIntegrationTests(unittest.TestCase):
         cache = self.app.cache
         self.assertTrue(wait_for(lambda: cache.get_template("Hunt or be hunted.\nOr hide."), 15))
         self.assertTrue(wait_for(lambda: cache.get_template("Deals {1} Flame Damage over {2} seconds.")))
+        self.assertTrue(wait_for(lambda: cache.get_template("Ring of the Wild Hunt"), 15))  # ayrı iş: sırası gelince
         self.assertEqual(cache.get_template("Ring of the Wild Hunt"), "TR:Ring of the Wild Hunt")
         from feride_yoldas.hashing import lua_hash
         veri = self.live / "AddOns" / "FerideYoldas" / "FerideYoldas_Veri.lua"
         key = lua_hash("Deals {1} Flame Damage over {2} seconds.")
         self.assertTrue(wait_for(lambda: key in veri.read_text(encoding="utf-8"), 10))
         self.assertIn('"TR:Deals {1} Flame Damage over {2} seconds."', veri.read_text(encoding="utf-8"))
+        self.assertTrue(wait_for(lambda: self.app.translator.template_queue() == 0))  # iş kapanışı az sonra
         st, d = self.req("GET", "/api/durum")
         self.assertEqual(d["ceviri"]["kalip"]["adet"], {"yetenek": 1, "esya": 2})
         self.assertEqual(d["ceviri"]["kalip"]["kuyruk"], 0)

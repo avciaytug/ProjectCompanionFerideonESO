@@ -26,6 +26,7 @@ MODEL_DIRS = [FERIDE_HOME / "models", Path.home() / ".feride-data" / "models"]
 PORT_RANGE = range(8083, 8100)
 MIN_SIZE = 200 * 1024 * 1024
 PAGEFILE_DISK_RESERVE = 20 * 1024 ** 3  # sayfa dosyası büyüse de diskte en az bu kadar yer kalsın
+MEMORY_MARGIN = 8 * 1024 ** 3  # model açıldıktan sonra da bu kadar bellek boş kalmalı (oyun ve diğer uygulamalar)
 
 
 class MemoryShort(RuntimeError):
@@ -292,10 +293,11 @@ class ServerManager:
         return min(hits, key=lambda m: m["boyut"]) if hits else None
 
     def check_memory(self, model_path: str):
-        """Model için bellek yoksa MemoryShort fırlatır (sunucu başlatmadan önce sessizce denemek için)."""
+        """Model için bellek yoksa MemoryShort fırlatır (sunucu başlatmadan önce sessizce denemek için).
+        Model açıldıktan sonra da MEMORY_MARGIN kadar yer kalmalı: bilgisayar sınıra itilmez (oyun çökmesin)."""
         need = memory_need(Path(model_path).stat().st_size)
         free = startable_commit_bytes()
-        if free is not None and free < need:
+        if free is not None and free < need + MEMORY_MARGIN:
             raise MemoryShort(f"Bellek yetmiyor: {need / 1e9:.0f} GB gerekiyor, {free / 1e9:.0f} GB boş. "
                               "Önce başka bir modeli kapatın.")
 

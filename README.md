@@ -69,7 +69,7 @@ Klasörler:
 
 - Steam ve ESO başlatıcısı (yama, giriş) boyunca Feride bekler. Oyun penceresi açılınca köprü bağlanır.
 - Çeviri modeli kapalıysa Ayarlar'da seçilen model (ör. Gemma 4 12B) çeviri profilinin portunda kendiliğinden başlatılır. Oyun ekranında "Feride hazır" bildirimi çıkar; ilk NPC konuşmasında Türkçe altyazı hazırdır.
-- Bellek hesabında Windows'un sayfa dosyasını kendisi büyütebileceği de sayılır (başka büyük bir model açıkken boş bellek az görünür). Yine de yetmezse Feride bir kez "belleği dolu" der ve oyun sürdükçe dakikada bir sessizce yeniden dener; bellek boşalınca model açılır. O arada çeviri işleri kaybolmaz, sırada bekler (model yüklenirken de).
+- Bellek hesabında Windows'un sayfa dosyasını kendisi büyütebileceği de sayılır (başka büyük bir model açıkken boş bellek az görünür); model açıldıktan sonra da en az 8 GB boş kalmalıdır, bilgisayar sınıra itilmez. Yetmezse Feride bir kez "belleği dolu" der ve oyun sürdükçe dakikada bir sessizce yeniden dener; bellek boşalınca model açılır. O arada çeviri işleri kaybolmaz, sırada bekler (model yüklenirken de).
 - Sohbet modeli kapalıysa (ör. eski bir port) sohbeti çeviri modeli yanıtlar.
 - Altyazı ve sohbet katmanları yalnızca oyun öndeyken görünür; görev çubuğunda yer almazlar.
 - Oyun, başlatıcı ve Feride penceresi kapandıktan 90 sn sonra Feride kendini kapatır; kendi başlattığı modeli de kapatır, GPU belleği boşalır. Oyun hiç açılmazsa 15 dk sonra kapanır.

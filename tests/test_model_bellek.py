@@ -78,7 +78,10 @@ class PagefileGrowthTests(unittest.TestCase):
                 models.startable_commit_bytes = lambda: 2 * GiB  # ihtiyaç ~3 GB
                 with self.assertRaises(models.MemoryShort):
                     mgr.check_memory(str(f))
-                models.startable_commit_bytes = lambda: 40 * GiB
+                models.startable_commit_bytes = lambda: 9 * GiB  # model sığar ama geriye 8 GB kalmaz
+                with self.assertRaises(models.MemoryShort):
+                    mgr.check_memory(str(f))
+                models.startable_commit_bytes = lambda: 12 * GiB
                 mgr.check_memory(str(f))  # yetiyor: hata yok
             finally:
                 models.startable_commit_bytes = old

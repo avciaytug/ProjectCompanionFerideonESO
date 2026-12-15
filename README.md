@@ -69,6 +69,8 @@ Klasörler:
 
 - Steam ve ESO başlatıcısı (yama, giriş) boyunca Feride bekler. Oyun penceresi açılınca köprü bağlanır.
 - Çeviri modeli kapalıysa Ayarlar'da seçilen model (ör. Gemma 4 12B) çeviri profilinin portunda kendiliğinden başlatılır. Oyun ekranında "Feride hazır" bildirimi çıkar; ilk NPC konuşmasında Türkçe altyazı hazırdır.
+- Bellek hesabında Windows'un sayfa dosyasını kendisi büyütebileceği de sayılır (başka büyük bir model açıkken boş bellek az görünür). Yine de yetmezse Feride bir kez "belleği dolu" der ve oyun sürdükçe dakikada bir sessizce yeniden dener; bellek boşalınca model açılır. O arada çeviri işleri kaybolmaz, sırada bekler (model yüklenirken de).
+- Sohbet modeli kapalıysa (ör. eski bir port) sohbeti çeviri modeli yanıtlar.
 - Altyazı ve sohbet katmanları yalnızca oyun öndeyken görünür; görev çubuğunda yer almazlar.
 - Oyun, başlatıcı ve Feride penceresi kapandıktan 90 sn sonra Feride kendini kapatır; kendi başlattığı modeli de kapatır, GPU belleği boşalır. Oyun hiç açılmazsa 15 dk sonra kapanır.
 - Windows açılışında hiçbir şey başlamaz. Eski sürümden kalan açılış kısayolunu kaldırmak için: `python -m feride_yoldas baslangic kapat`.
@@ -78,7 +80,7 @@ Kısayollar silindiyse: Ayarlar → Oyunla birlikte başlatma → "Masaüstü k�
 **Masaüstü penceresi** ("Feride Yoldaş" kısayolu; Feride zaten çalışıyorsa yalnızca penceresini açar, ikinci kopya başlatmaz):
 
 - **Sohbet:** NPC konuştukça Türkçe kartlar akar. Kısa yol düğmeleri: Ne yapmalıyım? / Görevlerim: nerede kaldım? / Görevi anlat / Son konuşma / Hikâye özeti / Bu bölge.
-- **Model:** Sohbetin üstündeki listede FerIDE'de ve Feride'de kurulu GGUF modelleri görünür. Kapalı bir modeli seçince yerel llama-server ile başlatılır; bellek yetmiyorsa Feride uyarır.
+- **Model:** Sohbetin üstündeki listede FerIDE'de ve Feride'de kurulu GGUF modelleri görünür. Kapalı bir modeli seçince yerel llama-server ile başlatılır; bellek yetmiyorsa Feride uyarır. Aynı ekran kartında başka bir model (ör. FerIDE'nin) uzun bir iş yaparken çeviri yavaşlar.
 - **Görevler:** Görevlerin Türkçesi ve Feride ipucu. Her görevde "Nerede kalmıştım? Devam et" düğmesi var.
 - **Günlük:** Olaylar, kitaplar ve NPC sözleri.
 - **Ayarlar:** Model profilleri, çeviri, altyazı katmanı, ses, köprü teşhisi, eklenti kurulumu, UESP bilgi tabanı güncellemesi, masaüstü kısayolları ve "Feride'yi kapat".
@@ -127,10 +129,11 @@ py -3.12 -m pip install -r requirements-dev.txt
 py -3.12 -m unittest discover -s tests -v
 ```
 
-106 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
+115 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
 - Eklenti gerçek Lua 5.1'de (lupa), ESO API'sini taklit eden katı bir ortamda yüklenir. Olmayan bir API ya da tanımsız bir global kullanılırsa test düşer.
 - Şerit piksele çevrilip Python çözücüsüyle uçtan uca okunur: UI ölçekleri, hücre boyları, gürültü ve ölçülen HDR eğrisiyle.
 - Yetenek ve eşya bilgi kutuları: Lua ile Python kalıp kuralının 600+ rastgele metinde aynı sonucu verdiği, bilgi kutusuna sayıları yerine konmuş Türkçe satırların eklendiği, eksiklerin istendiği, tarama sırası ve parça parça gönderim, kanca hatasının oyunun bilgi kutusunu bozmadığı, toplu çeviride yer tutucu denetimi ve yeniden deneme.
+- Model belleği ve kesintiler: sayfa dosyası payı hesabı, oyun sürerken modelin yeniden denenmesi, model kapalıyken ya da yüklenirken işlerin korunması, sohbetin çeviri modeline düşmesi, baktığın eşyanın çevirisi hazır olunca gelen /reloadui bildirimi.
 - SavedVariables okuyucu, çeviri ve sohbet akışı (sahte yerel sunucuyla), altyazı kuralları, model yöneticisi, UESP ayrıştırıcı ve aşama eşleştirme, kurulum, yerel sunucu güvenliği, masaüstü kısayolları, katman pencerelerinin tıklama geçiren stili ve "oyunla" kipinin kapanma kuralları da test edilir.
 
 ## Oyunda deneme adımları
@@ -140,7 +143,7 @@ py -3.12 -m unittest discover -s tests -v
 3. Oyunu masaüstündeki "ESO + Feride" kısayoluyla açın. Oyuna girince ekranda kısa bir "Feride hazır" bildirimi çıkmalı. "Feride Yoldaş" kısayoluyla pencereyi açarsanız "Oyun: canlı" (yeşil) işaretini görmelisiniz. Oyunda `/feride test` → pencerede "Köprü testi alındı" çıkmalı.
 4. Bir NPC ile konuşun: ekranın altında Türkçe altyazı belirmeli, NPC'den uzaklaşınca kaybolmalı ve kendiliğinden geri gelmemeli.
 5. `/feride` → Sohbet → "Şimdi ne yapmalıyım?" yazın: yanıt panelin içinde akmalı.
-6. Çantada bir eşyanın üstüne gelin: bilgi kutusunun altında Türkçesi ya da "(Türkçesi hazırlanıyor...)" görünmeli. Feride "Yetenek ve eşya çevirileri hazır" deyince `/reloadui` yapın; Türkçe satırlar gelmeli.
+6. Çantada bir eşyanın üstüne gelin: bilgi kutusunun altında Türkçesi ya da "(Türkçesi hazırlanıyor...)" görünmeli. Feride "Baktığın eşya ve yeteneklerin Türkçesi hazır" (ya da "Yetenek ve eşya çevirileri hazır") deyince `/reloadui` yapın; Türkçe satırlar gelmeli.
 7. Masaüstünde "Görevlerim: nerede kaldım?" düğmesine basın: görevler bölge bölge, şu anki aşamalarıyla özetlenmeli.
 8. Oyunu kapatın: 90 sn içinde Feride de kapanmalı (`python -m feride_yoldas kapat` "Çalışan Feride yok" demeli).
 9. Sorun olursa Ayarlar → Veri köprüsü önizlemesine ve hata satırına, ya da `veri\feride.log` dosyasına bakın.

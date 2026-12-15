@@ -222,6 +222,8 @@ class Translator(threading.Thread):
         self.templates_done = 0
         self.stop_event = threading.Event()
         self.chat_active = threading.Event()
+        self.chat_base = ""             # sohbetin şu an kullandığı sunucu (sohbet modeli kapalıysa çeviri sunucusu)
+        self.retry_wait = 15.0          # hiçbir model açık değilken işler bu aralıkla yeniden denenir
         self.cancel_current = threading.Event()
         self.current: dict | None = None
         self.last_error = ""
@@ -331,8 +333,8 @@ class Translator(threading.Thread):
         return self.client_factory(self.settings.profile(which), timeout=float(self.settings.get("llm.zaman_asimi", 900)))
 
     def _wait_for_chat(self, client: LlmClient):
-        chat_base = self.settings.profile("sohbet").get("base_url", "").rstrip("/")
-        while self.chat_active.is_set() and chat_base == client.base and not self.stop_event.is_set():
+        while self.chat_active.is_set() and not self.stop_event.is_set() and client.base == (
+                self.chat_base or self.settings.profile("sohbet").get("base_url", "").rstrip("/")):
             time.sleep(0.2)
 
     def _llm(self, client: LlmClient, messages, max_tokens: int, on_piece=None) -> str | None:
@@ -519,10 +521,18 @@ class Translator(threading.Thread):
                     self._push(prio, job)  # sohbet için kesildi: sonra tekrar
             except LlmError as e:
                 chat_base = self.settings.profile("sohbet").get("base_url", "").rstrip("/")
-                if "ulaşılamadı" in str(e) and not job.get("yedek") and client is not None and client.base != chat_base:
+                down = e.unavailable or "ulaşılamadı" in str(e)  # kapalı ya da yükleniyor: iş korunur
+                if down and not job.get("yedek") and client is not None and client.base != chat_base:
                     job["yedek"] = True
                     self.last_error = f"çeviri sunucusu kapalı, sohbet modeline düşüldü: {e}"
                     self._push(prio, job)
+                    continue
+                if down:
+                    # hiçbir model açık değil: iş kaybolmasın; biraz sonra yine önce çeviri sunucusu denenir
+                    job.pop("yedek", None)
+                    self.last_error = "Model sunucusu kapalı; çeviriler sırada bekliyor (model açılınca sürer)."
+                    self._push(prio, job)
+                    self.stop_event.wait(self.retry_wait)
                     continue
                 self.last_error = str(e)
                 self._finish(job)

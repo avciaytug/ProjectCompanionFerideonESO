@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -24,6 +25,11 @@ FERIDE_HOME = Path.home() / ".feride"
 MODEL_DIRS = [FERIDE_HOME / "models", Path.home() / ".feride-data" / "models"]
 PORT_RANGE = range(8083, 8100)
 MIN_SIZE = 200 * 1024 * 1024
+PAGEFILE_DISK_RESERVE = 20 * 1024 ** 3  # sayfa dosyası büyüse de diskte en az bu kadar yer kalsın
+
+
+class MemoryShort(RuntimeError):
+    """Model için bellek yetmiyor (başka bir model belleği dolduruyor olabilir)."""
 
 
 def _own_dirs() -> tuple[Path, Path]:
@@ -121,8 +127,7 @@ def running_servers(max_age: float = 5.0) -> list[dict]:
     return out
 
 
-def available_commit_bytes() -> int | None:
-    """Boş 'commit' belleği (Windows; WDDM GPU ayırmaları da buradan düşer)."""
+def _memstat():
     if sys.platform != "win32":
         return None
 
@@ -136,7 +141,75 @@ def available_commit_bytes() -> int | None:
     m.dwLength = ctypes.sizeof(MEMSTAT)
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
         return None
-    return int(m.ullAvailPageFile)
+    return m
+
+
+def available_commit_bytes() -> int | None:
+    """Boş 'commit' belleği (Windows; WDDM GPU ayırmaları da buradan düşer)."""
+    m = _memstat()
+    return int(m.ullAvailPageFile) if m else None
+
+
+def paging_files() -> list[tuple[str, int | None]]:
+    """Windows sayfa dosyaları: [(sürücü, en büyük boyut bayt; None = boyutu Windows yönetir)]."""
+    if sys.platform != "win32":
+        return []
+    import winreg
+
+    key = r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management"
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+            val, _ = winreg.QueryValueEx(k, "PagingFiles")
+    except OSError:
+        return []
+    lines = [val] if isinstance(val, str) else list(val or [])
+    out = []
+    for line in lines:
+        parts = line.split()
+        if not parts:
+            continue
+        drive = parts[0][:2]
+        if drive.startswith("?"):  # "?:\pagefile.sys": tüm sürücülerde Windows yönetir (sistem sürücüsünde)
+            drive = os.environ.get("SystemDrive", "C:")
+        size = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else 0
+        out.append((drive.upper(), size * 1024 ** 2 if size > 0 else None))
+    return out
+
+
+def pagefile_growth(total_phys: int, commit_limit: int, files: list[tuple[str, int | None]],
+                    disk_usage=shutil.disk_usage) -> int:
+    """Commit sınırı daha ne kadar büyüyebilir (bayt): Windows sayfa dosyasını gerektiğinde kendisi büyütür.
+    Boyutu Windows yönetiyorsa üst sınır RAM'in 3 katıdır (birimin 1/8'iyle sınırlı). Diskte
+    PAGEFILE_DISK_RESERVE kadar yer bırakılır. Birden çok sayfa dosyasında temkinli davranılır (0)."""
+    if len(files) != 1:
+        return 0
+    drive, max_size = files[0]
+    try:
+        du = disk_usage(drive + "\\")
+    except OSError:
+        return 0
+    if max_size is None:
+        max_size = min(3 * total_phys, du.total // 8)
+    current = max(0, commit_limit - total_phys)  # bugünkü sayfa dosyası (yaklaşık)
+    return max(0, min(max_size - current, du.free - PAGEFILE_DISK_RESERVE))
+
+
+def startable_commit_bytes() -> int | None:
+    """Yeni bir model için kullanılabilecek commit: boş commit + sayfa dosyasının büyüyebileceği pay.
+    (Bu bilgisayarda büyük bir model açıkken boş commit az görünür ama Windows sayfa dosyasını büyütür.)"""
+    m = _memstat()
+    if not m:
+        return None
+    try:
+        grow = pagefile_growth(int(m.ullTotalPhys), int(m.ullTotalPageFile), paging_files())
+    except Exception:  # noqa: BLE001 - hesaplanamazsa temkinli
+        grow = 0
+    return int(m.ullAvailPageFile) + grow
+
+
+def memory_need(size: int) -> int:
+    """GGUF dosya boyutundan model sunucusunun yaklaşık bellek ihtiyacı (ağırlıklar + bağlam + ara bellek)."""
+    return int(size * 1.08) + 3 * 1024 ** 3
 
 
 def _free_port() -> int | None:
@@ -218,6 +291,14 @@ class ServerManager:
         hits = [m for m in items if low in m["ad"].lower()]
         return min(hits, key=lambda m: m["boyut"]) if hits else None
 
+    def check_memory(self, model_path: str):
+        """Model için bellek yoksa MemoryShort fırlatır (sunucu başlatmadan önce sessizce denemek için)."""
+        need = memory_need(Path(model_path).stat().st_size)
+        free = startable_commit_bytes()
+        if free is not None and free < need:
+            raise MemoryShort(f"Bellek yetmiyor: {need / 1e9:.0f} GB gerekiyor, {free / 1e9:.0f} GB boş. "
+                              "Önce başka bir modeli kapatın.")
+
     def start(self, model_path: str, timeout: float = 300, port: int | None = None) -> dict:
         with self.lock:
             path = Path(model_path)
@@ -230,12 +311,7 @@ class ServerManager:
             exe = llama_server_path()
             if not exe:
                 raise RuntimeError("FerIDE'nin llama-server programı bulunamadı (~/.feride/bin/llama-cpp).")
-            size = path.stat().st_size
-            free = available_commit_bytes()
-            need = int(size * 1.08) + 3 * 1024 ** 3
-            if free is not None and free < need:
-                raise RuntimeError(f"Bellek yetmiyor: {need / 1e9:.0f} GB gerekiyor, {free / 1e9:.0f} GB boş. "
-                                   "Önce başka bir modeli kapatın.")
+            self.check_memory(str(path))
             if port is None:
                 port = _free_port()
             if not port:

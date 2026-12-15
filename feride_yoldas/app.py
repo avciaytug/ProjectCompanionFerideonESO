@@ -114,6 +114,11 @@ class FerideApp:
         self.template_new = 0          # oyuna yazılmayı bekleyen yeni yetenek/eşya çevirisi
         self.template_written = 0      # oyuna yazılmış ama henüz duyurulmamış
         self.template_notice_at = 0.0
+        self.template_urgent: set[str] = set()  # bilgi kutusu açıkken istenen kalıplar (anahtar)
+        self.template_urgent_ready = 0          # bunlardan çevrilip henüz duyurulmayanlar
+        self.model_retry_s = 60.0               # oyun sürerken kapalı çeviri modelini yeniden deneme aralığı
+        self._model_retry_at = 0.0
+        self._short_notice_at = 0.0
         self.chat_lock = threading.Lock()
         self.chat_cancel = threading.Event()
         self.chat_busy = False
@@ -185,7 +190,12 @@ class FerideApp:
                 closed_at = None
                 self.game_seen = True
                 self.hub.publish({"tur": "oyun_acildi"})
+                self._model_retry_at = time.time() + self.model_retry_s
                 threading.Thread(target=self.ensure_models, args=("oyun",), name="feride-hazirla", daemon=True).start()
+            elif running and time.time() >= self._model_retry_at and not self._ensure_lock.locked():
+                # çeviri modeli açılamadıysa (ör. bellek doluydu) ya da sonradan kapandıysa: bellek boşalınca açılır
+                self._model_retry_at = time.time() + self.model_retry_s
+                threading.Thread(target=self.ensure_models, args=("tekrar",), name="feride-hazirla", daemon=True).start()
             elif not running and self.game_running:
                 closed_at = time.time()
                 self.hub.publish({"tur": "oyun_kapandi"})
@@ -236,8 +246,11 @@ class FerideApp:
                 return None
 
     def ensure_models(self, reason: str = "") -> list[str]:
-        """Çeviri ve sohbet profilleri kapalıysa ayarlardaki modelleri başlatır. Başlatılanların adlarını döndürür."""
+        """Çeviri ve sohbet profilleri kapalıysa ayarlardaki modelleri başlatır. Başlatılanların adlarını döndürür.
+        reason "tekrar": oyun sürerken dakikada bir sessiz deneme (başarı ve seyrek bellek uyarısı dışında sessiz)."""
+        quiet = reason == "tekrar"
         started: list[str] = []
+        short = False
         with self._ensure_lock:
             for target, key in (("ceviri", "modeller.ceviri_modeli"), ("sohbet", "modeller.otomatik")):
                 name = self.settings.get(key, "") or ""
@@ -251,14 +264,25 @@ class FerideApp:
                     pass
                 m = self.servers.find(name)
                 if not m:
-                    self.set_notice(f"Model bulunamadı: {name}", 8)
+                    if not quiet:
+                        self.set_notice(f"Model bulunamadı: {name}", 8)
                     continue
                 label = "Çeviri" if target == "ceviri" else "Sohbet"
-                self.set_notice(f"{label} modeli hazırlanıyor: {m['ad']}…", 60)
                 try:
+                    check = getattr(self.servers, "check_memory", None)
+                    if check:
+                        check(m["yol"])  # bellek yoksa "hazırlanıyor" demeden vazgeç
+                    self.set_notice(f"{label} modeli hazırlanıyor: {m['ad']}…", 60)
                     srv = self.servers.start(m["yol"], port=self._free_local_port(prof.get("base_url", "")))
+                except models.MemoryShort:
+                    short = True
+                    self._memory_notice(label, quiet)
+                    continue
                 except Exception as e:  # noqa: BLE001
-                    self.set_notice(f"{label} modeli başlatılamadı: {e}", 10)
+                    self._model_retry_at = time.time() + 600  # bozuk kurulumu dakikada bir yüklemeye çalışma
+                    if not quiet or time.time() - self._short_notice_at >= 600:
+                        self._short_notice_at = time.time()
+                        self.set_notice(f"{label} modeli başlatılamadı: {e}", 10)
                     continue
                 with self._auto_lock:
                     if srv.get("pid") and srv["pid"] not in self.auto_started:
@@ -270,10 +294,19 @@ class FerideApp:
             self.check_health()
         if started:
             self.set_notice("Feride hazır: Türkçe çeviri açık.", 6)
-        elif reason == "oyun":
+        elif reason == "oyun" and not short:
             ok = (self.health.get("ceviri") or {}).get("ok") or (self.health.get("sohbet") or {}).get("ok")
             self.set_notice("Feride hazır." if ok else "Feride: çeviri modeli kapalı (Ayarlar > Model).", 6)
         return started
+
+    def _memory_notice(self, label: str, quiet: bool):
+        """Bellek dolu uyarısı: ilk denemede hemen, sessiz denemelerde en sık 10 dakikada bir."""
+        now = time.time()
+        if quiet and now - self._short_notice_at < 600:
+            return
+        self._short_notice_at = now
+        self.set_notice(f"{label} modeli şimdilik açılamadı: bilgisayarın belleği dolu (başka bir model açık olabilir). "
+                        "Bellek boşalınca Feride kendisi yeniden dener.", 12)
 
     def stop_auto_models(self):
         """Yalnızca Feride'nin oyun için kendi başlattığı model sunucularını kapatır."""
@@ -415,6 +448,9 @@ class FerideApp:
                 for k in ("yetenek", "esya"):
                     if data.get(k):
                         self.translator.request_templates(data[k], k, prio=prio)
+                        if data.get("acil") and len(self.template_urgent) < 500:
+                            from .hashing import lua_hash
+                            self.template_urgent.update(lua_hash(t) for t in data[k] if t)
         if last_old is not None and auto_dialog:
             self.translator.request(last_old.get("text", ""), "konusma", prio=12)
 
@@ -432,6 +468,9 @@ class FerideApp:
             self.partial_by_key.pop(ev.get("anahtar"), None)
         elif ev.get("tur") == "kalip":
             self.template_new += 1
+            if ev.get("anahtar") in self.template_urgent:
+                self.template_urgent.discard(ev.get("anahtar"))
+                self.template_urgent_ready += 1
             return  # tek tek arayüze gönderilmez (toplu çeviride binlerce olur)
         elif ev.get("tur") == "veri_yazildi":
             self._template_notice()
@@ -443,19 +482,26 @@ class FerideApp:
                 threading.Thread(target=self._speak_event, args=(ev["metin"],), daemon=True).start()
 
     def _template_notice(self, now: float | None = None):
-        """Yeni yetenek/eşya çevirileri oyun dosyasına yazılınca oyuncuya /reloadui hatırlatması
-        (kuyruk bitince ya da uzun toplu çeviride 15 dakikada bir; en sık 10 dakikada bir)."""
+        """Yeni yetenek/eşya çevirileri oyun dosyasına yazılınca oyuncuya /reloadui hatırlatması.
+        Bilgi kutusunda baktığı şeyin çevirisi hazırsa en sık 2 dakikada bir; toplu çeviride kuyruk bitince
+        ya da 15 dakikada bir (en sık 10 dakikada bir)."""
         now = time.time() if now is None else now
         self.template_written += self.template_new
         self.template_new = 0
         n = self.template_written
-        if not n or now - self.template_notice_at < 600:
+        if not n:
             return
-        if self.translator.template_queue() and (n < 100 or now - self.template_notice_at < 900):
+        gap = now - self.template_notice_at
+        if self.template_urgent_ready and gap >= 120:
+            text = "Baktığın eşya ve yeteneklerin Türkçesi hazır. Görmek için oyunda sohbete /reloadui yaz."
+        elif gap >= 600 and (not self.translator.template_queue() or (n >= 100 and gap >= 900)):
+            text = f"Yetenek ve eşya çevirileri hazır ({n} yeni). Oyunda görmek için sohbete /reloadui yaz."
+        else:
             return
         self.template_written = 0
+        self.template_urgent_ready = 0
         self.template_notice_at = now
-        self.set_notice(f"Yetenek ve eşya çevirileri hazır ({n} yeni). Oyunda görmek için sohbete /reloadui yaz.", 12)
+        self.set_notice(text, 12)
 
     # ------------------------------------------------------------ sohbet
     def chat(self, text: str, action: str | None = None, origin: str = "pencere") -> str:
@@ -476,17 +522,16 @@ class FerideApp:
         with self.chat_lock:
             self.chat_cancel.clear()
             self.chat_busy = True
-            prof = self.settings.profile("sohbet")
+            profiles = [self.settings.profile("sohbet")]
+            alt = self.settings.profile("ceviri")  # sohbet modeli kapalıysa çeviri modeli yanıtlar
+            if (alt.get("base_url") or "").rstrip("/") != (profiles[0].get("base_url") or "").rstrip("/"):
+                profiles.append(alt)
             entry = {"id": chat_id, "soru": shown, "kaynak": origin, "yanit": "", "zaman": time.time(), "bitti": False}
             self.chat_log.append(entry)
             self.chat_log[:] = self.chat_log[-40:]
             self.hub.publish({"tur": "sohbet_basla", "id": chat_id, "soru": shown, "kaynak": origin})
             self.translator.chat_active.set()
             try:
-                client = self.client_factory(prof, timeout=float(self.settings.get("llm.zaman_asimi", 900)))
-                tcur = self.translator.current
-                if tcur is not None and self.settings.profile("ceviri").get("base_url", "").rstrip("/") == client.base:
-                    self.translator.cancel_current.set()
                 ctx = persona.game_context(self.state, tr=self.cache.get, journal=self.journal,
                                            story=(action == "hikaye"), question=question,
                                            all_quests=(action == "gorevlerim"), kb=self.kb,
@@ -500,13 +545,25 @@ class FerideApp:
                         thinking[0] = True
                         self.hub.publish({"tur": "sohbet_dusunuyor", "id": chat_id})
 
-                with self.locks.get(client.base):
-                    for piece in client.stream_chat(messages, temperature=float(self.settings.get("llm.sicaklik", 0.6)),
-                                                    max_tokens=int(self.settings.get("llm.max_tokens", 700)),
-                                                    cancel=self.chat_cancel, on_reasoning=on_reasoning):
-                        answer.append(piece)
-                        entry["yanit"] = "".join(answer)
-                        self.hub.publish({"tur": "sohbet_parca", "id": chat_id, "metin": piece})
+                for i, prof in enumerate(profiles):
+                    client = self.client_factory(prof, timeout=float(self.settings.get("llm.zaman_asimi", 900)))
+                    self.translator.chat_base = client.base
+                    tcur = self.translator.current
+                    if tcur is not None and self.settings.profile("ceviri").get("base_url", "").rstrip("/") == client.base:
+                        self.translator.cancel_current.set()
+                    try:
+                        with self.locks.get(client.base):
+                            for piece in client.stream_chat(messages,
+                                                            temperature=float(self.settings.get("llm.sicaklik", 0.6)),
+                                                            max_tokens=int(self.settings.get("llm.max_tokens", 700)),
+                                                            cancel=self.chat_cancel, on_reasoning=on_reasoning):
+                                answer.append(piece)
+                                entry["yanit"] = "".join(answer)
+                                self.hub.publish({"tur": "sohbet_parca", "id": chat_id, "metin": piece})
+                        break
+                    except LlmError as e:
+                        if answer or i == len(profiles) - 1 or not (e.unavailable or "ulaşılamadı" in str(e)):
+                            raise
                 text = "".join(answer).strip()
                 cancelled = self.chat_cancel.is_set()
                 entry.update(yanit=text, bitti=True, kesildi=cancelled)
@@ -531,6 +588,7 @@ class FerideApp:
                 self.hub.publish({"tur": "sohbet_hata", "id": chat_id, "hata": f"Beklenmeyen hata: {e}"})
             finally:
                 self.translator.chat_active.clear()
+                self.translator.chat_base = ""
                 self.chat_busy = False
 
     def _append_log(self, entry: dict):

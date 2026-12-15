@@ -10,7 +10,11 @@ from urllib.parse import urlparse
 
 
 class LlmError(Exception):
-    pass
+    """unavailable: sunucu kapalı ya da model henüz yükleniyor (iş biraz sonra yeniden denenebilir)."""
+
+    def __init__(self, message: str = "", unavailable: bool = False):
+        super().__init__(message)
+        self.unavailable = unavailable
 
 
 def _is_local(url: str) -> bool:
@@ -93,9 +97,12 @@ class LlmClient:
                 pass
             if "exceed_context_size" in detail or "context" in detail.lower() and e.code == 400:
                 raise LlmError("Bağlam penceresi doldu: istem çok uzun (sohbeti temizleyin).") from e
+            if e.code == 503:  # llama-server model yüklenirken 503 "Loading model" döndürür
+                raise LlmError(f"Model sunucusu henüz hazır değil (503): {detail}", unavailable=True) from e
             raise LlmError(f"Model sunucusu hata verdi ({e.code}): {detail}") from e
         except (urllib.error.URLError, OSError) as e:
-            raise LlmError(f"Model sunucusuna ulaşılamadı ({self.base}): {getattr(e, 'reason', e)}") from e
+            raise LlmError(f"Model sunucusuna ulaşılamadı ({self.base}): {getattr(e, 'reason', e)}",
+                           unavailable=True) from e
 
     def models(self) -> list[str]:
         with self._open("/models", timeout=5) as r:

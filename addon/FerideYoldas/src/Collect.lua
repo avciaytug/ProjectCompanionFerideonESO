@@ -169,6 +169,121 @@ function Collect.QuestEnding(journalIndex)
     return d
 end
 
+---------------------------------------------------------------- yetenek ve esya metinleri
+-- Her metin bir "girdi" olur: { role = "ad"|"aciklama"|..., tpl = ceviri kalibi, vals = sayilar }.
+-- Turkcesi kalip uzerinden bulunur (FY.Template), sayilar oyunda yerine konur (FY.Fill).
+
+local function Entry(list, role, text)
+    text = Str(text)
+    if text == "" then return end
+    local tpl, vals = FY.Template(text)
+    if not tpl:find("%a") then return end -- harf yoksa cevrilecek bir sey yok
+    list[#list + 1] = { role = role, tpl = tpl, vals = vals }
+end
+
+-- Bir esyanin bilgi kutusundaki metinler: ad, efsun, ozellik, kullanim, set ve bonuslari, hikaye.
+function Collect.ItemEntries(link)
+    local list = {}
+    link = Str(link)
+    if link == "" then return list end
+    local name = Clean(Api("GetItemLinkName", link))
+    if name == "" then return list end -- esya baglantisi degil
+    Entry(list, "ad", name)
+    local _, _, enchant = Api("GetItemLinkEnchantInfo", link)
+    Entry(list, "efsun", enchant)
+    local _, trait = Api("GetItemLinkTraitInfo", link)
+    Entry(list, "ozellik", trait)
+    local hasUse, _, useText = Api("GetItemLinkOnUseAbilityInfo", link)
+    if hasUse then Entry(list, "kullanim", useText) end
+    local hasSet, setName, numBonuses = Api("GetItemLinkSetInfo", link, false)
+    if hasSet then
+        Entry(list, "set", Clean(setName))
+        for b = 1, (tonumber(numBonuses) or 0) do
+            local _, bonus = Api("GetItemLinkSetBonusInfo", link, false, b)
+            Entry(list, "bonus", bonus)
+        end
+    end
+    Entry(list, "hikaye", Api("GetItemLinkFlavorText", link))
+    return list
+end
+
+-- Bir yetenegin bilgi kutusundaki metinler: ad, baslik, aciklama, bicim degisiminin yeni etkileri.
+function Collect.AbilityEntries(abilityId, overrideRank)
+    local list = {}
+    if type(abilityId) ~= "number" or abilityId <= 0 then return list end
+    local name = Clean(Api("GetAbilityName", abilityId))
+    if name == "" then return list end
+    Entry(list, "ad", name)
+    Entry(list, "baslik", Api("GetAbilityDescriptionHeader", abilityId))
+    Entry(list, "aciklama", Api("GetAbilityDescription", abilityId, overrideRank))
+    local effects = { Api("GetAbilityNewEffectLines", abilityId) }
+    for _, line in ipairs(effects) do
+        Entry(list, "yeni", line)
+    end
+    return list
+end
+
+function Collect.SkillLineEntries(skillLineId)
+    local list = {}
+    if type(skillLineId) ~= "number" or skillLineId <= 0 then return list end
+    Entry(list, "ad", Clean(Api("GetSkillLineNameById", skillLineId)))
+    return list
+end
+
+-- Kesfedilmis yetenek hatlarindaki tum yetenek kimlikleri: aktiflerde temel + iki bicim degisimi,
+-- pasiflerde her derece. Donus: { { id =, bought = }, ... }, { hat kimlikleri }.
+function Collect.SkillAbilityIds()
+    local ids, lines, seen = {}, {}, {}
+    local function add(id, bought)
+        if type(id) == "number" and id > 0 and not seen[id] then
+            seen[id] = true
+            ids[#ids + 1] = { id = id, bought = bought == true }
+        end
+    end
+    local morphSlots = {}
+    for _, name in ipairs({ "MORPH_SLOT_BASE", "MORPH_SLOT_MORPH_1", "MORPH_SLOT_MORPH_2" }) do
+        local slot = FY.G(name)
+        if slot ~= nil then morphSlots[#morphSlots + 1] = slot end
+    end
+    for st = 1, (tonumber(Api("GetNumSkillTypes")) or 0) do
+        for ln = 1, (tonumber(Api("GetNumSkillLines", st)) or 0) do
+            local _, _, _, discovered = Api("GetSkillLineDynamicInfo", st, ln)
+            if discovered then
+                local lineId = Api("GetSkillLineId", st, ln)
+                if type(lineId) == "number" then lines[#lines + 1] = lineId end
+                for sk = 1, (tonumber(Api("GetNumSkillAbilities", st, ln)) or 0) do
+                    if not Api("IsCraftedAbilitySkill", st, ln, sk) then
+                        local _, _, _, passive, _, purchased = Api("GetSkillAbilityInfo", st, ln, sk)
+                        if passive then
+                            for rank = 1, (tonumber(Api("GetNumPassiveSkillRanks", st, ln, sk)) or 1) do
+                                add((Api("GetSpecificSkillAbilityInfo", st, ln, sk, 0, rank)), purchased)
+                            end
+                        else
+                            local pid = Api("GetProgressionSkillProgressionId", st, ln, sk)
+                            for _, slot in ipairs(morphSlots) do
+                                if pid then add((Api("GetProgressionSkillMorphSlotAbilityId", pid, slot)), purchased) end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return ids, lines
+end
+
+-- Bir cantadaki esya baglantilari (yuva numaralari 0'dan baslar).
+function Collect.BagLinks(bag)
+    local links = {}
+    if bag == nil then return links end
+    local style = FY.G("LINK_STYLE_DEFAULT")
+    for slot = 0, (tonumber(Api("GetBagSize", bag)) or 0) - 1 do
+        local link = Str(Api("GetItemLink", bag, slot, style))
+        if link ~= "" then links[#links + 1] = link end
+    end
+    return links
+end
+
 function Collect.Hello()
     return {
         t = "hello",

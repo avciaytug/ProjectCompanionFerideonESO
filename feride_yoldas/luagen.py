@@ -36,8 +36,10 @@ def lua_string(s: str) -> str:
     return "".join(out)
 
 
-def build_veri(translations: dict[str, str], tips: dict[str, str] | None = None, created: str = "") -> str:
-    """translations: ingilizce metin -> türkçe; tips: görev adı -> Feride ipucu."""
+def build_veri(translations: dict[str, str], tips: dict[str, str] | None = None, created: str = "",
+               templates: dict[str, str] | None = None) -> str:
+    """translations: ingilizce metin -> türkçe; tips: görev adı -> Feride ipucu;
+    templates: yetenek/eşya kalıbı (sayılar {1}, {2}...) -> türkçe kalıp."""
     lines = [
         "-- Bu dosyayi masaustundeki Feride Yoldas uygulamasi yeniden yazar (elle duzenlemeyin).",
         "-- Oyun bu dosyayi yalnizca acilista ve /reloadui sirasinda okur.",
@@ -55,16 +57,21 @@ def build_veri(translations: dict[str, str], tips: dict[str, str] | None = None,
         if name and tip:
             lines.append(f"        [{lua_string(lua_hash(name))}] = {lua_string(tip)},")
     lines.append("    },")
+    lines.append("    kalip = {")
+    for tpl, tr in sorted((templates or {}).items(), key=lambda kv: lua_hash(kv[0])):
+        if tpl and tr:
+            lines.append(f"        [{lua_string(lua_hash(tpl))}] = {lua_string(tr)},")
+    lines.append("    },")
     lines.append("}")
     return "\n".join(lines) + "\n"
 
 
 def write_veri(addon_dir: str | os.PathLike, translations: dict[str, str], tips: dict[str, str] | None = None,
-               created: str = "") -> Path:
+               created: str = "", templates: dict[str, str] | None = None) -> Path:
     """Eklenti klasörüne atomik olarak yazar (yarım dosya oyuna hiç görünmez)."""
     addon_dir = Path(addon_dir)
     target = addon_dir / VERI_DOSYASI
-    text = build_veri(translations, tips, created)
+    text = build_veri(translations, tips, created, templates)
     fd, tmp = tempfile.mkstemp(prefix=".veri-", suffix=".tmp", dir=str(addon_dir))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:

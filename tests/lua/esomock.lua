@@ -366,6 +366,185 @@ QUEST_JOURNAL_MANAGER = {
     end,
 }
 
+---------------------------------------------------------------- yetenekler, esyalar ve bilgi kutulari
+-- MOCK.skillTypes[type] = { { id=, name=, discovered=, abilities = { { passive=, purchased=, crafted=,
+--     ranks = { abilityId... } (pasif), progression = id, morphs = { base, morph1, morph2 } (aktif) } } } }
+-- MOCK.abilities[id] = { name=, desc= (metin ya da function(rank)), header=, effects = { ... } }
+-- MOCK.bags[bag] = { size=, [slot] = link };  MOCK.items[link] = { name=, flavor=, set = { name=, bonuses = { {n, text} } },
+--     enchant = { header, text }, trait = { type, text }, use = { header, text } }
+MOCK.skillTypes = {}
+MOCK.abilities = {}
+MOCK.bags = {}
+MOCK.items = {}
+MOCK.actionSlots = {}   -- [slot] = { type=, id= }
+MOCK.lootLinks, MOCK.storeLinks = {}, {}
+
+for _, n in ipairs({
+    "EVENT_INVENTORY_SINGLE_SLOT_UPDATE", "EVENT_SKILL_LINE_ADDED", "EVENT_SKILL_RANK_UPDATE",
+    "BAG_WORN", "BAG_BACKPACK", "BAG_BANK", "BAG_SUBSCRIBER_BANK", "LINK_STYLE_DEFAULT",
+    "ACTION_TYPE_ABILITY", "ACTION_TYPE_ITEM", "HOTBAR_CATEGORY_PRIMARY",
+    "MODIFY_TEXT_TYPE_NONE", "TEXT_ALIGN_LEFT", "TEXT_ALIGN_CENTER",
+}) do const(n) end
+MORPH_SLOT_BASE, MORPH_SLOT_MORPH_1, MORPH_SLOT_MORPH_2 = 0, 1, 2
+
+local function skillLine(st, ln)
+    local t = MOCK.skillTypes[st]
+    local l = t and t[ln]
+    if not l then error("Gecersiz yetenek hatti: " .. tostring(st) .. "/" .. tostring(ln), 3) end
+    return l
+end
+local function skill(st, ln, sk)
+    local a = skillLine(st, ln).abilities[sk]
+    if not a then error("Gecersiz yetenek: " .. tostring(sk), 3) end
+    return a
+end
+
+function GetNumSkillTypes() return #MOCK.skillTypes end
+function GetNumSkillLines(st) return #(MOCK.skillTypes[st] or {}) end
+function GetSkillLineId(st, ln) return skillLine(st, ln).id end
+function GetSkillLineNameById(id)
+    for _, t in ipairs(MOCK.skillTypes) do
+        for _, l in ipairs(t) do if l.id == id then return l.name end end
+    end
+    return ""
+end
+function GetSkillLineDynamicInfo(st, ln)
+    local l = skillLine(st, ln)
+    return 1, false, l.discovered ~= false, l.discovered ~= false, false, false, false
+end
+function GetNumSkillAbilities(st, ln) return #(skillLine(st, ln).abilities or {}) end
+function GetSkillAbilityInfo(st, ln, sk)
+    local a = skill(st, ln, sk)
+    return "", "", 1, a.passive == true, false, a.purchased == true, nil, 1
+end
+function IsCraftedAbilitySkill(st, ln, sk) return skill(st, ln, sk).crafted == true end
+function GetNumPassiveSkillRanks(st, ln, sk) return #(skill(st, ln, sk).ranks or {}) end
+function GetSpecificSkillAbilityInfo(st, ln, sk, morphChoice, rank)
+    local a = skill(st, ln, sk)
+    if a.passive then return (a.ranks or {})[rank] or 0, 1, 1 end
+    return (a.morphs or {})[(morphChoice or 0) + 1] or 0, 1, 1
+end
+function GetProgressionSkillProgressionId(st, ln, sk) return skill(st, ln, sk).progression end
+function GetProgressionSkillMorphSlotAbilityId(pid, morphSlot)
+    if type(morphSlot) ~= "number" then error("morph slot", 2) end
+    for _, t in ipairs(MOCK.skillTypes) do
+        for _, l in ipairs(t) do
+            for _, a in ipairs(l.abilities or {}) do
+                if a.progression == pid then return (a.morphs or {})[morphSlot + 1] or 0 end
+            end
+        end
+    end
+    return 0
+end
+
+local function ability(id) return MOCK.abilities[id] or {} end
+function GetAbilityName(id) return ability(id).name or "" end
+function GetAbilityDescriptionHeader(id) return ability(id).header or "" end
+function GetAbilityDescription(id, rank)
+    local d = ability(id).desc
+    if type(d) == "function" then return d(rank) end
+    return d or ""
+end
+function GetAbilityNewEffectLines(id) return unpack(ability(id).effects or {}) end
+
+function GetBagSize(bag) return (MOCK.bags[bag] or {}).size or 0 end
+function GetItemLink(bag, slot, style)
+    if style ~= nil and type(style) ~= "number" then error("GetItemLink: link stili", 2) end
+    return (MOCK.bags[bag] or {})[slot] or ""
+end
+local function item(link) return MOCK.items[link] or {} end
+function GetItemLinkName(link) return item(link).name or "" end
+function GetItemLinkFlavorText(link) return item(link).flavor or "" end
+function GetItemLinkSetInfo(link, equipped)
+    local s = item(link).set
+    if not s then return false, "", 0, 0, 0, 0, 0 end
+    return true, s.name, #s.bonuses, 0, 5, 1, 0
+end
+function GetItemLinkSetBonusInfo(link, equipped, index)
+    local b = item(link).set.bonuses[index]
+    return b[1], b[2], false
+end
+function GetItemLinkTraitInfo(link)
+    local t = item(link).trait
+    if not t then return 0, "" end
+    return t[1], t[2]
+end
+function GetItemLinkEnchantInfo(link)
+    local e = item(link).enchant
+    if not e then return false, "", "" end
+    return true, e[1], e[2]
+end
+function GetItemLinkOnUseAbilityInfo(link)
+    local u = item(link).use
+    if not u then return false, "", "", 0, false, 0, 0, false, 0 end
+    return true, u[1], u[2], 0, false, 0, 0, false, 0
+end
+function GetLootItemLink(id, style) return MOCK.lootLinks[id] or "" end
+function GetStoreItemLink(i, style) return MOCK.storeLinks[i] or "" end
+function GetBuybackItemLink() return "" end
+function GetTradingHouseSearchResultItemLink() return "" end
+function GetTradingHouseListingItemLink() return "" end
+function GetAttachedItemLink() return "" end
+function GetQuestRewardItemLink() return "" end
+function GetSlotType(slot, hotbar) return (MOCK.actionSlots[slot] or {}).type or 0 end
+function GetSlotBoundId(slot, hotbar) return (MOCK.actionSlots[slot] or {}).id or 0 end
+
+-- Bilgi kutusu: Set* cagrilari satirlari temizler (oyunda da yeni icerik oncekini siler), AddLine ekler.
+local function newTooltip(name)
+    local tt = { name = name, lines = {}, controls = {} }
+    local function reset(self) self.lines, self.controls = {}, {} end
+    for _, m in ipairs({ "SetLink", "SetBagItem", "SetWornItem", "SetLootItem", "SetStoreItem", "SetBuybackItem",
+        "SetTradingHouseItem", "SetTradingHouseListing", "SetAttachedMailItem", "SetQuestReward", "SetActiveSkill",
+        "SetPassiveSkill", "SetAbilityId", "SetSkillLineById", "SetAction" }) do
+        tt[m] = function(self, ...) reset(self); self.last = { m, ... } end
+    end
+    function tt:ClearLines() reset(self) end
+    function tt:AddLine(text, font, r, g, b, anchor, modify, align, full)
+        if type(text) ~= "string" then error("AddLine: metin", 2) end
+        if type(font) ~= "string" then error("AddLine: font", 2) end
+        if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then error("AddLine: renk", 2) end
+        if type(anchor) ~= "number" or type(align) ~= "number" then error("AddLine: hizalama", 2) end
+        self.lines[#self.lines + 1] = { text = text, font = font, r = r, g = g, b = b }
+    end
+    function tt:AddControl(c) self.controls[#self.controls + 1] = c end
+    return tt
+end
+ItemTooltip = newTooltip("ItemTooltip")
+PopupTooltip = newTooltip("PopupTooltip")
+SkillTooltip = newTooltip("SkillTooltip")
+AbilityTooltip = newTooltip("AbilityTooltip")
+
+function ZO_Tooltip_AddDivider(tooltip)
+    tooltip:AddControl({ divider = true })
+end
+
+-- Resmi ZO_PostHook (esoui/libraries/utility/zo_hook.lua ile ayni): ozgun fonksiyon calisir, sonra kanca.
+function ZO_PostHook(objectTable, existingFunctionName, hookFunction)
+    if type(objectTable) == "string" then
+        hookFunction = existingFunctionName
+        existingFunctionName = objectTable
+        objectTable = _G
+    end
+    local existingFn = objectTable[existingFunctionName]
+    if existingFn ~= nil and type(existingFn) == "function" then
+        local newFn = function(...)
+            local returns = { existingFn(...) }
+            hookFunction(...)
+            return unpack(returns)
+        end
+        objectTable[existingFunctionName] = newFn
+    end
+    return existingFn
+end
+
+-- Oyundaki SecurePostHook bilgi kutularinda (userdata) "table expected, got userdata" hatasi verir;
+-- eklenti onu kullanmamali. Burada da ayni hata.
+function SecurePostHook(target)
+    if type(target) ~= "table" or rawget(target, "name") and target.lines then
+        error("bad argument #1 to 'SecurePostHook' (table expected, got userdata)", 2)
+    end
+end
+
 ---------------------------------------------------------------- katı kip
 -- ESO'da olmayan standart kutuphaneleri kaldir, tanimsiz global okumayi hata yap.
 function MOCK.Strict()

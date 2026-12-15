@@ -170,6 +170,11 @@ end
 -- Her "bekleme" suresinde bir cerceve gosterir.
 function Bridge.Tick()
     local frame = NextFrame()
+    if not frame and FY.OnBridgeFree then
+        -- kuyruk bos: bekleyen dusuk oncelikli is (yetenek/esya kaliplari) varsa simdi gonderilir
+        FY.Call(FY.OnBridgeFree)
+        frame = NextFrame()
+    end
     local now = FY.NowMs()
     if not frame then
         local hide = AutoHide()

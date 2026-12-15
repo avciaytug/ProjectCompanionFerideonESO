@@ -24,6 +24,32 @@ def _as_list(v):
     return []
 
 
+TEMPLATE_KINDS = ("yetenek", "esya")
+
+
+def template_request(msg: dict) -> dict:
+    """Köprüden gelen {t="tr"} mesajındaki yetenek/eşya kalıpları (eklenti FY.Template ile hazırlar)."""
+    out = {k: [x for x in _as_list(msg.get(k)) if isinstance(x, str) and x.strip()] for k in TEMPLATE_KINDS}
+    out["acil"] = bool(msg.get("h"))
+    return out
+
+
+def pending_templates(root: dict) -> dict | None:
+    """SavedVariables'taki FerideYoldasSV.cevrilecek: Türkçesi beklenen kalıplar (anahtar -> {k, t})."""
+    pend = root.get("cevrilecek") if isinstance(root, dict) else None
+    if not isinstance(pend, dict) or not pend:
+        return None
+    out: dict = {k: [] for k in TEMPLATE_KINDS}
+    for e in pend.values():
+        if isinstance(e, dict) and e.get("k") in out and isinstance(e.get("t"), str) and e["t"].strip():
+            out[e["k"]].append(e["t"])
+    if not any(out.values()):
+        return None
+    out["acil"] = False
+    out["kayit"] = True
+    return out
+
+
 class GameState:
     def __init__(self, journal=None):
         self.lock = threading.RLock()
@@ -170,6 +196,11 @@ class GameState:
             elif t == "test":
                 self.last_test = dict(msg, alindi=time.time())
                 changes.append(("test", msg))
+            elif t == "tr":
+                req = template_request(msg)
+                if any(req[k] for k in TEMPLATE_KINDS):
+                    changes.append(("tr", req))
+                return changes  # oyun durumu değişmedi
             if changes or t in ("hb",):
                 self._bump()
         return changes
@@ -177,6 +208,9 @@ class GameState:
     # ------------------------------------------------------------ SavedVariables
     def apply_savedvars(self, root: dict) -> list[tuple]:
         changes: list[tuple] = []
+        req = pending_templates(root)
+        if req:
+            changes.append(("tr", req))
         chars = root.get("karakterler") if isinstance(root, dict) else None
         if not isinstance(chars, dict) or not chars:
             return changes

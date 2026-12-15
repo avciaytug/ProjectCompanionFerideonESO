@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import persona
-from .hashing import lua_hash
+from .hashing import lua_hash, placeholders_ok
 from .llm import LlmClient, LlmError, ServerLocks
 from .luagen import write_veri
 
@@ -42,7 +42,64 @@ DEFAULT_GLOSSARY = {
     "Lockpick": "maymuncuk",
 }
 
+# Yetenek ve eşya metinleri için oyun terimleri (kullanıcının sozluk.json'u bunları ezebilir).
+GAME_TERMS = {
+    "Health": "Can",
+    "Maximum Health": "Maksimum Can",
+    "Max Health": "Maksimum Can",
+    "Magicka": "Magicka",
+    "Stamina": "Stamina",
+    "Ultimate": "Ultimate",
+    "Spell Damage": "Büyü Hasarı",
+    "Weapon Damage": "Silah Hasarı",
+    "Weapon and Spell Damage": "Silah ve Büyü Hasarı",
+    "Critical Chance": "Kritik Şansı",
+    "Critical Damage": "Kritik Hasar",
+    "Critical": "Kritik",
+    "Penetration": "Delme",
+    "Physical Resistance": "Fiziksel Direnç",
+    "Spell Resistance": "Büyü Direnci",
+    "Resistance": "Direnç",
+    "Flame Damage": "Ateş Hasarı",
+    "Frost Damage": "Buz Hasarı",
+    "Shock Damage": "Şok Hasarı",
+    "Poison Damage": "Zehir Hasarı",
+    "Disease Damage": "Hastalık Hasarı",
+    "Magic Damage": "Büyüsel Hasar",
+    "Physical Damage": "Fiziksel Hasar",
+    "Bleed Damage": "Kanama Hasarı",
+    "Damage Shield": "Hasar Kalkanı",
+    "Healing": "İyileştirme",
+    "Recovery": "Yenilenme",
+    "Off Balance": "Dengesiz",
+    "Snare": "Yavaşlatma",
+    "Stun": "Sersemletme",
+    "Taunt": "Kışkırtma",
+    "Synergy": "Sinerji",
+    "Cooldown": "Bekleme süresi",
+    "Cost": "Maliyet",
+    "seconds": "saniye",
+    "meters": "metre",
+    "({1} items)": "({1} parça)",
+    "({1} item)": "({1} parça)",
+}
+
+TEMPLATE_KINDS = ("yetenek", "esya")
+TEMPLATE_BATCH = 10          # toplu çeviride en fazla metin
+TEMPLATE_BATCH_CHARS = 2400  # toplu çeviride en fazla karakter
+TEMPLATE_SINGLE_CHARS = 500  # bundan uzun ya da çok satırlı metinler tek tek çevrilir
+
 _NUMBERED = re.compile(r"^\s*(\d+)\s*[\).:\-]\s*(.*)$")
+
+
+def _clean_output(text: str) -> str:
+    """Modelin tek metin yanıtından <<< >>> sarmalını ve tırnakları ayıklar."""
+    t = (text or "").strip()
+    if t.startswith("<<<"):
+        t = t[3:]
+    if t.endswith(">>>"):
+        t = t[:-3]
+    return t.strip().strip('"').strip()
 
 
 def _needs_translation(text: str) -> bool:
@@ -58,6 +115,9 @@ class TranslationCache:
                         "model TEXT, tur TEXT, zaman INTEGER)")
         self.db.execute("CREATE TABLE IF NOT EXISTS ipucu (anahtar TEXT PRIMARY KEY, gorev TEXT, adim TEXT, "
                         "metin TEXT, zaman INTEGER)")
+        # yetenek ve eşya kalıpları (sayılar {1}, {2}...): anahtar = lua_hash(kalıp)
+        self.db.execute("CREATE TABLE IF NOT EXISTS kalip (anahtar TEXT PRIMARY KEY, kaynak TEXT, tr TEXT, "
+                        "model TEXT, tur TEXT, zaman INTEGER)")
         self.db.commit()
         self.version = 0
 
@@ -99,6 +159,31 @@ class TranslationCache:
         with self.lock:
             return self.db.execute("SELECT COUNT(*) FROM ceviri").fetchone()[0]
 
+    # ------------------------------------------------------------ yetenek ve eşya kalıpları
+    def get_template(self, tpl: str) -> str | None:
+        if not tpl:
+            return None
+        with self.lock:
+            row = self.db.execute("SELECT tr FROM kalip WHERE anahtar=?", (lua_hash(tpl),)).fetchone()
+        return row[0] if row else None
+
+    def put_template(self, tpl: str, tr: str, model: str = "", kind: str = ""):
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO kalip VALUES (?,?,?,?,?,?)",
+                            (lua_hash(tpl), tpl, tr, model, kind, int(time.time())))
+            self.db.commit()
+            self.version += 1
+
+    def export_templates(self, limit: int = 40000) -> dict[str, str]:
+        with self.lock:
+            rows = self.db.execute("SELECT kaynak, tr FROM kalip ORDER BY zaman DESC LIMIT ?", (limit,)).fetchall()
+        return {k: v for k, v in rows}
+
+    def count_templates(self) -> dict[str, int]:
+        with self.lock:
+            rows = self.db.execute("SELECT tur, COUNT(*) FROM kalip GROUP BY tur").fetchall()
+        return {k or "": n for k, n in rows}
+
     def close(self):
         with self.lock:
             self.db.close()
@@ -133,6 +218,8 @@ class Translator(threading.Thread):
         self.counter = itertools.count()
         self.cv = threading.Condition()
         self.pending: set[str] = set()
+        self.failed: set[str] = set()  # bu oturumda yer tutucuları tutmayan kalıplar (yeniden denenmez)
+        self.templates_done = 0
         self.stop_event = threading.Event()
         self.chat_active = threading.Event()
         self.cancel_current = threading.Event()
@@ -193,6 +280,40 @@ class Translator(threading.Thread):
                 return
             self.pending.add(key)
         self._push(prio, {"type": "tip", "quest": quest, "key": key})
+
+    def request_templates(self, templates: list[str], kind: str, prio: float = 45) -> int:
+        """Yetenek/eşya kalıplarını (sayılar {n} yapılmış) kuyruğa ekler; eklenen metin sayısını döndürür."""
+        if kind not in TEMPLATE_KINDS:
+            return 0
+        todo = []
+        with self.cv:
+            for t in dict.fromkeys(x.strip() for x in templates or [] if isinstance(x, str)):
+                if not _needs_translation(t) or self.cache.get_template(t):
+                    continue
+                k = "kalip:" + lua_hash(t)
+                if k in self.pending or k in self.failed:
+                    continue
+                self.pending.add(k)
+                todo.append(t)
+        batch: list[str] = []
+        size = 0
+        for t in todo:
+            if "\n" in t or len(t) > TEMPLATE_SINGLE_CHARS:
+                self._push(prio, {"type": "kalip", "texts": [t], "kind": kind})
+                continue
+            if batch and (len(batch) >= TEMPLATE_BATCH or size + len(t) > TEMPLATE_BATCH_CHARS):
+                self._push(prio, {"type": "kalip", "texts": batch, "kind": kind})
+                batch, size = [], 0
+            batch.append(t)
+            size += len(t)
+        if batch:
+            self._push(prio, {"type": "kalip", "texts": batch, "kind": kind})
+        return len(todo)
+
+    def template_queue(self) -> int:
+        """Çevrilmeyi bekleyen yetenek/eşya metni sayısı."""
+        with self.cv:
+            return sum(1 for k in self.pending if k.startswith("kalip:"))
 
     def queue_size(self) -> int:
         with self.cv:
@@ -274,6 +395,53 @@ class Translator(threading.Thread):
                 self.on_event({"tur": "ceviri", "anahtar": lua_hash(t), "kaynak": t, "metin": tr, "kind": job["kind"]})
         return True
 
+    def _glossary_for_templates(self) -> dict[str, str]:
+        return {**GAME_TERMS, **self.glossary}
+
+    def _store_template(self, client: LlmClient, text: str, tr: str, kind: str):
+        self.cache.put_template(text, tr, client.model, kind)
+        self.templates_done += 1
+        self.on_event({"tur": "kalip", "anahtar": lua_hash(text), "kaynak": text, "metin": tr, "kind": kind})
+
+    def _template_one(self, client: LlmClient, text: str, kind: str) -> bool:
+        msgs = persona.template_messages(text, self._glossary_for_templates(), kind)
+        out = self._llm(client, msgs, max(96, min(1800, int(len(text) * 1.1) + 64)))
+        if out is None:
+            return False
+        tr = _clean_output(out)
+        if tr and placeholders_ok(text, tr):
+            self._store_template(client, text, tr, kind)
+        else:
+            # sayı yerleri tutmadı: bu oturumda yeniden denenmez (oyunda İngilizcesi kalır)
+            with self.cv:
+                self.failed.add("kalip:" + lua_hash(text))
+            log.info("kalıp çevirisi yer tutucuları korumadı: %r -> %r", text[:80], tr[:80])
+        return True
+
+    def _do_templates(self, client: LlmClient, job: dict):
+        kind = job["kind"]
+        texts = [t for t in job["texts"] if not self.cache.get_template(t)]  # kesilip yeniden gelen iş
+        if not texts:
+            return True
+        if len(texts) == 1:
+            return self._template_one(client, texts[0], kind)
+        msgs = persona.template_batch_messages(texts, self._glossary_for_templates(), kind)
+        out = self._llm(client, msgs, max(160, min(3000, int(sum(len(t) for t in texts) * 1.1) + 40 * len(texts))))
+        if out is None:
+            return False
+        found: dict[int, str] = {}
+        for line in out.splitlines():
+            m = _NUMBERED.match(line)
+            if m:
+                found[int(m.group(1))] = m.group(2).strip()
+        for i, t in enumerate(texts, 1):
+            tr = found.get(i, "").strip()
+            if tr and placeholders_ok(t, tr):
+                self._store_template(client, t, tr, kind)
+            elif not self._template_one(client, t, kind):  # eksik ya da bozuk satır: tek başına bir kez daha
+                return False
+        return True
+
     def _do_tip(self, client: LlmClient, job: dict):
         q = job["quest"]
         guide = None
@@ -294,7 +462,10 @@ class Translator(threading.Thread):
 
     def _finish(self, job: dict):
         with self.cv:
-            if job["type"] == "batch":
+            if job["type"] == "kalip":
+                for t in job["texts"]:
+                    self.pending.discard("kalip:" + lua_hash(t))
+            elif job["type"] == "batch":
                 for t in job["texts"]:
                     self.pending.discard(lua_hash(t))
             else:
@@ -309,11 +480,14 @@ class Translator(threading.Thread):
         addon_dir = self.addon_dir_fn()
         if not addon_dir or not Path(addon_dir).is_dir():
             return None
+        version = self.cache.version
         translations, tips = self.cache.export()
-        path = write_veri(addon_dir, translations, tips, created=time.strftime("%Y-%m-%d %H:%M"))
-        self._veri_written_version = self.cache.version
+        templates = self.cache.export_templates()
+        path = write_veri(addon_dir, translations, tips, created=time.strftime("%Y-%m-%d %H:%M"),
+                          templates=templates)
+        self._veri_written_version = version
         self.veri_path = str(path)
-        self.on_event({"tur": "veri_yazildi", "yol": str(path), "adet": len(translations)})
+        self.on_event({"tur": "veri_yazildi", "yol": str(path), "adet": len(translations), "kalip": len(templates)})
         return str(path)
 
     def run(self):
@@ -335,7 +509,8 @@ class Translator(threading.Thread):
             client = None
             try:
                 client = self._client(job)
-                ok = {"one": self._do_one, "batch": self._do_batch, "tip": self._do_tip}[job["type"]](client, job)
+                ok = {"one": self._do_one, "batch": self._do_batch, "tip": self._do_tip,
+                      "kalip": self._do_templates}[job["type"]](client, job)
                 if ok:
                     self.done_count += 1
                     self.last_error = ""

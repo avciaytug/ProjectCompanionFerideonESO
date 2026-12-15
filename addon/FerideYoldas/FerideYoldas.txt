@@ -1,8 +1,8 @@
 ## Title: Feride Yoldas
-## Description: Feride - Turkce yapay zeka yol arkadasi. Gorev, bolge ve NPC konusmalarini ekranin sol ust kosesindeki kucuk veri seridiyle masaustundeki Feride uygulamasina aktarir; hazir Turkce cevirileri oyun icindeki panelde gosterir.
+## Description: Feride - Turkce yapay zeka yol arkadasi. Gorev, bolge ve NPC konusmalarini ekranin sol ust kosesindeki kucuk veri seridiyle masaustundeki Feride uygulamasina aktarir; hazir Turkce cevirileri oyun icindeki panelde ve esya/yetenek bilgi kutularinda gosterir.
 ## Author: Feride
-## Version: 1.0.0
-## AddOnVersion: 100
+## Version: 1.1.0
+## AddOnVersion: 110
 ## APIVersion: 101051 101052
 ## SavedVariables: FerideYoldasSV
 
@@ -13,5 +13,6 @@ src/Codec.lua
 src/Collect.lua
 src/Bridge.lua
 src/Panel.lua
+src/Tooltips.lua
 src/Main.lua
 Bindings.xml

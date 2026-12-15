@@ -6,6 +6,7 @@ Feride, The Elder Scrolls Online'da (ESO) yanında yürüyen, Türkçe konuşan 
 
 - Aktif görevini, adımlarını, hedeflerini, bulunduğun bölgeyi ve NPC konuşmalarını oyundan **canlı** bilir.
 - NPC konuşmalarını ve seçenekleri oyunun üstünde **Türkçe altyazı** olarak gösterir.
+- **Yetenek ve eşya** bilgi kutularının altına Türkçesini ekler: ad, açıklama, set bonusları, efsun, özellik ve hikâye metni. Sayılar karakterine göre güncel kalır.
 - Oyun içi panelden ya da ayrı penceresinden onunla **Türkçe sohbet** edersin.
 - Yıllardır açık kalmış bir görevde **"nerede kalmıştım?"** diye sorabilirsin. Feride görev günlüğünü ve yerel **UESP bilgi tabanını** eşleştirip hikâyeyi hatırlatır, şu anki adımı ve sıradakini söyler.
 - Tamamen **yerel** çalışır: model kendi bilgisayarındaki llama.cpp sunucusudur; oyun belleğine dokunulmaz, oyuna girdi gönderilmez.
@@ -49,11 +50,12 @@ ESO eklentileri Lua sandbox'ında çalışır: HTTP, soket ya da dosya yazma yok
 | Oyun → Feride | **Veri şeridi**: eklenti sol üst köşeye 96×12 hücrelik küçük bir siyah/beyaz şerit çizer (3 px hücre, Adler-32 sağlama, kalibrasyon). Masaüstü uygulaması bu bölgeyi ekrandan okur; şerit yalnızca veri giderken görünür. | Canlı (~1 sn) |
 | Oyun → Feride | **SavedVariables**: tam anlık görüntü. | `/reloadui`, çıkış |
 | Feride → Ekran | **Oyun üstü katmanlar**: Türkçe altyazı ve oyun içi panelin metin alanının üstünde canlı sohbet. Tıklamaları geçiren, odak çalmayan ayrı pencerelerdir (Discord katmanı gibi). | Canlı |
-| Feride → Oyun | **`FerideYoldas_Veri.lua`**: çeviriler ve Feride ipuçları eklenti klasörüne yazılır. | `/reloadui` sonrası |
+| Feride → Oyun | **`FerideYoldas_Veri.lua`**: çeviriler, yetenek/eşya kalıpları ve Feride ipuçları eklenti klasörüne yazılır. | `/reloadui` sonrası |
 
 Notlar:
 - Ekran okuma OBS'nin pencere yakalamasıyla aynı yöntemdir: şerit görünürken ekrandan okunur, başka bir pencerenin altında kalırsa `PrintWindow` kullanılır.
 - HDR açıkken arayüz grileri parlatılır (ölçüm: 85 → 223, 170 ve 255 → 255). Bu yüzden şerit varsayılan olarak yalnızca siyah/beyaz (kip 1) kodlanır.
+- Yetenek ve eşya açıklamalarındaki sayılar karakterin gücüne göre değişir ("Deals 1096 Flame Damage"). Bu yüzden metin, sayıları `{1}`, `{2}`… yapılmış bir **kalıp** olarak bir kez çevrilir; eklenti bilgi kutusunu gösterirken güncel sayıları Türkçe kalıba yerleştirir. Kalıp kuralı Lua (`FY.Template`) ve Python (`hashing.template`) tarafında birebir aynıdır; testler denetler. Sayı yer tutucularını korumayan çeviri saklanmaz.
 
 Klasörler:
 - `addon/FerideYoldas/`: oyun eklentisi (yalnızca Lua ve `Bindings.xml`).
@@ -86,6 +88,13 @@ Kısayollar silindiyse: Ayarlar → Oyunla birlikte başlatma → "Masaüstü k�
 - **Sohbet:** Alttaki kutuya yazıp Enter'a basarsın; Feride'nin yanıtı panelin içinde canlı belirir.
 - **Görev / Konuşma:** Uygulamanın çevirdiği metinler `/reloadui` (ya da `/feride kaydet`) sonrası Türkçe görünür. Canlı Türkçe altyazı katmanındadır.
 
+**Yetenek ve eşya bilgi kutuları:**
+
+- Bir eşyanın ya da yeteneğin üstüne gelince oyunun kendi bilgi kutusunun altında, ince bir çizginin ardından Türkçesi görünür: altın renkte ad, altında açıklama ve set bonusları, en altta soluk renkte hikâye metni. Eşyalar (çanta, giyilenler, banka, ganimet, dükkân, lonca mağazası, posta, sohbet bağlantıları), yetenek penceresi (aktif yetenekler, biçim değişimleri, pasifler) ve hareket çubuğu desteklenir.
+- Oyuna girince eklenti karakterin giydiklerini, yeteneklerini, çantasını ve bankasını tarar; Türkçesi olmayan metinleri veri şeridiyle azar azar Feride'ye gönderir (ilk seferde birkaç dakika sürer, şerit bu sırada görünür). Feride bunları yerel modelle arka planda çevirir; görev ve konuşma çevirileri her zaman önce gelir.
+- Türkçesi henüz olmayan kısımda "(Türkçesi hazırlanıyor...)" yazar ve o metin hemen öne alınır. Hazır olan çeviriler `/reloadui` ya da sonraki girişte görünür; Feride bunu ekranda kısa bir bildirimle hatırlatır.
+- Masaüstü penceresinde Ayarlar → Çeviri → "Yetenek ve eşya bilgi kutularını çevir" ile kapatılabilir. Oyunda `/feride kutu kapat` bilgi kutusundaki Türkçeyi gizler.
+
 **Oyun içi komutlar:**
 
 | Komut | Ne yapar |
@@ -97,6 +106,7 @@ Kısayollar silindiyse: Ayarlar → Oyunla birlikte başlatma → "Masaüstü k�
 | `/feride kip 1\|2` | 1: dayanıklı (varsayılan), 2: HDR kapalıysa iki kat hızlı. |
 | `/feride hucre <px>` | Hücre boyunu ayarlar (varsayılan 3). |
 | `/feride harf sade` | ğ ş ı görünmezse sade harfe geçer. |
+| `/feride kutu ac\|kapat` | Eşya ve yetenek bilgi kutularındaki Türkçeyi açar ya da kapatır (varsayılan açık). |
 
 **Yerel ESO bilgi tabanı (UESP):**
 - Döküm dumps.uesp.net'ten indirilir (wiki'nin `robots.txt`'i API ile toplu çekmeyi yasakladığı için resmi döküm kullanılır).
@@ -117,9 +127,10 @@ py -3.12 -m pip install -r requirements-dev.txt
 py -3.12 -m unittest discover -s tests -v
 ```
 
-87 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
+105 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
 - Eklenti gerçek Lua 5.1'de (lupa), ESO API'sini taklit eden katı bir ortamda yüklenir. Olmayan bir API ya da tanımsız bir global kullanılırsa test düşer.
 - Şerit piksele çevrilip Python çözücüsüyle uçtan uca okunur: UI ölçekleri, hücre boyları, gürültü ve ölçülen HDR eğrisiyle.
+- Yetenek ve eşya bilgi kutuları: Lua ile Python kalıp kuralının 600+ rastgele metinde aynı sonucu verdiği, bilgi kutusuna sayıları yerine konmuş Türkçe satırların eklendiği, eksiklerin istendiği, tarama sırası ve parça parça gönderim, kanca hatasının oyunun bilgi kutusunu bozmadığı, toplu çeviride yer tutucu denetimi ve yeniden deneme.
 - SavedVariables okuyucu, çeviri ve sohbet akışı (sahte yerel sunucuyla), altyazı kuralları, model yöneticisi, UESP ayrıştırıcı ve aşama eşleştirme, kurulum, yerel sunucu güvenliği, masaüstü kısayolları, katman pencerelerinin tıklama geçiren stili ve "oyunla" kipinin kapanma kuralları da test edilir.
 
 ## Oyunda deneme adımları
@@ -129,13 +140,15 @@ py -3.12 -m unittest discover -s tests -v
 3. Oyunu masaüstündeki "ESO + Feride" kısayoluyla açın. Oyuna girince ekranda kısa bir "Feride hazır" bildirimi çıkmalı. "Feride Yoldaş" kısayoluyla pencereyi açarsanız "Oyun: canlı" (yeşil) işaretini görmelisiniz. Oyunda `/feride test` → pencerede "Köprü testi alındı" çıkmalı.
 4. Bir NPC ile konuşun: ekranın altında Türkçe altyazı belirmeli, NPC'den uzaklaşınca kaybolmalı ve kendiliğinden geri gelmemeli.
 5. `/feride` → Sohbet → "Şimdi ne yapmalıyım?" yazın: yanıt panelin içinde akmalı.
-6. Masaüstünde "Görevlerim: nerede kaldım?" düğmesine basın: görevler bölge bölge, şu anki aşamalarıyla özetlenmeli.
-7. Oyunu kapatın: 90 sn içinde Feride de kapanmalı (`python -m feride_yoldas kapat` "Çalışan Feride yok" demeli).
-8. Sorun olursa Ayarlar → Veri köprüsü önizlemesine ve hata satırına, ya da `veri\feride.log` dosyasına bakın.
+6. Çantada bir eşyanın üstüne gelin: bilgi kutusunun altında Türkçesi ya da "(Türkçesi hazırlanıyor...)" görünmeli. Feride "Yetenek ve eşya çevirileri hazır" deyince `/reloadui` yapın; Türkçe satırlar gelmeli.
+7. Masaüstünde "Görevlerim: nerede kaldım?" düğmesine basın: görevler bölge bölge, şu anki aşamalarıyla özetlenmeli.
+8. Oyunu kapatın: 90 sn içinde Feride de kapanmalı (`python -m feride_yoldas kapat` "Çalışan Feride yok" demeli).
+9. Sorun olursa Ayarlar → Veri köprüsü önizlemesine ve hata satırına, ya da `veri\feride.log` dosyasına bakın.
 
 ## Bilinen sınırlar
 
-- Panelin Görev/Konuşma sekmelerinde Türkçe `/reloadui` sonrası gelir; canlı Türkçe altyazı katmanındadır. Bu, ESO sandbox'ının sınırıdır.
+- Panelin Görev/Konuşma sekmelerinde ve yetenek/eşya bilgi kutularında Türkçe `/reloadui` sonrası gelir; canlı Türkçe altyazı katmanındadır. Bu, ESO sandbox'ının sınırıdır.
+- Gamepad arayüzündeki bilgi kutuları, karşılaştırma kutuları ve şampiyon (CP) yetenekleri henüz Türkçeleşmez.
 - Oyun "Pencereli (tam ekran)" ya da pencereli kipte olmalı (katmanlar ve ekran okuma için).
 - ESO fontları `.slug` biçimindedir, eklenti font ekleyemez. Türkçe harfler yedek fontlarla görünür.
 - 27B modelde ~7 token/sn hızla uzun yanıtlar 20–40 sn sürer. Çeviri için daha küçük bir modeli çeviri profiline atayın.

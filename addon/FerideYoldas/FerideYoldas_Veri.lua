@@ -5,4 +5,5 @@ FerideYoldas_Veri = {
     olusturma = "",
     ceviri = {},
     ipucu = {},
+    kalip = {},
 }

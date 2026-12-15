@@ -111,6 +111,9 @@ class FerideApp:
         self.history: list[dict] = []
         self.chat_log: list[dict] = []
         self.partial_by_key: dict[str, str] = {}  # akan (yarım) çeviriler: altyazı katmanı için
+        self.template_new = 0          # oyuna yazılmayı bekleyen yeni yetenek/eşya çevirisi
+        self.template_written = 0      # oyuna yazılmış ama henüz duyurulmamış
+        self.template_notice_at = 0.0
         self.chat_lock = threading.Lock()
         self.chat_cancel = threading.Event()
         self.chat_busy = False
@@ -362,8 +365,9 @@ class FerideApp:
     def on_bridge_message(self, msg: dict):
         changes = self.state.apply(msg, "köprü")
         self._react(changes, live=True)
-        if changes:
-            self.hub.publish({"tur": "durum", "surum": self.state.version, "degisen": [c[0] for c in changes]})
+        shown = [c[0] for c in changes if c[0] != "tr"]  # kalıp istekleri ekranda bir şey değiştirmez
+        if shown:
+            self.hub.publish({"tur": "durum", "surum": self.state.version, "degisen": shown})
 
     def _on_savedvars(self, root: dict):
         changes = self.state.apply_savedvars(root)
@@ -405,6 +409,12 @@ class FerideApp:
                 self.chat(data.get("text", ""), origin="oyun")
             elif kind == "test":
                 self.hub.publish({"tur": "kopru_test", "metin": data.get("text", ""), "n": data.get("n")})
+            elif kind == "tr" and self.settings.get("ceviri.yetenek_esya", True):
+                # bilgi kutusu açıkken gelen istek hemen; toplu tarama ve kayıttakiler ipuçlarından sonra
+                prio = 3 if data.get("acil") else (46 if data.get("kayit") else 45)
+                for k in ("yetenek", "esya"):
+                    if data.get(k):
+                        self.translator.request_templates(data[k], k, prio=prio)
         if last_old is not None and auto_dialog:
             self.translator.request(last_old.get("text", ""), "konusma", prio=12)
 
@@ -420,12 +430,32 @@ class FerideApp:
                 self.partial_by_key.pop(next(iter(self.partial_by_key)))
         elif ev.get("tur") == "ceviri":
             self.partial_by_key.pop(ev.get("anahtar"), None)
+        elif ev.get("tur") == "kalip":
+            self.template_new += 1
+            return  # tek tek arayüze gönderilmez (toplu çeviride binlerce olur)
+        elif ev.get("tur") == "veri_yazildi":
+            self._template_notice()
         self.hub.publish(ev)
         if ev.get("tur") == "ceviri" and ev.get("kind") == "konusma":
             last = self.state.last_dialog()
             ses = self.settings.get("ses", {})
             if last and last.get("text") == ev.get("kaynak") and ses.get("acik") and ses.get("otomatik_oku"):
                 threading.Thread(target=self._speak_event, args=(ev["metin"],), daemon=True).start()
+
+    def _template_notice(self, now: float | None = None):
+        """Yeni yetenek/eşya çevirileri oyun dosyasına yazılınca oyuncuya /reloadui hatırlatması
+        (kuyruk bitince ya da uzun toplu çeviride 15 dakikada bir; en sık 10 dakikada bir)."""
+        now = time.time() if now is None else now
+        self.template_written += self.template_new
+        self.template_new = 0
+        n = self.template_written
+        if not n or now - self.template_notice_at < 600:
+            return
+        if self.translator.template_queue() and (n < 100 or now - self.template_notice_at < 900):
+            return
+        self.template_written = 0
+        self.template_notice_at = now
+        self.set_notice(f"Yetenek ve eşya çevirileri hazır ({n} yeni). Oyunda görmek için sohbete /reloadui yaz.", 12)
 
     # ------------------------------------------------------------ sohbet
     def chat(self, text: str, action: str | None = None, origin: str = "pencere") -> str:
@@ -666,7 +696,8 @@ class FerideApp:
             "model": self.health,
             "ceviri": {"kuyruk": self.translator.queue_size(), "calisiyor": self.translator.current is not None,
                        "hata": self.translator.last_error, "adet": self.cache.count(),
-                       "veri_dosyasi": self.translator.veri_path},
+                       "veri_dosyasi": self.translator.veri_path,
+                       "kalip": {"adet": self.cache.count_templates(), "kuyruk": self.translator.template_queue()}},
             "kayit": {"yol": self.watcher.last_path, "zaman": self.watcher.loaded_at, "hata": self.watcher.last_error},
             "eso": {"live": str(live) if live else "", "eklenti": install.installed_version(live) if live else None,
                     "eski_eklenti": bool(live and (live / "AddOns" / install.OLD_ADDON_NAME).is_dir())},

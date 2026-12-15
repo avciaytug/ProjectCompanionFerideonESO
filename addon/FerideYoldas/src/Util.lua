@@ -7,7 +7,7 @@ FerideYoldas = rawget(_G, "FerideYoldas") or {}
 local FY = FerideYoldas
 
 FY.name = "FerideYoldas"
-FY.version = "1.0.0"
+FY.version = "1.1.0"
 FY.protocol = 1
 
 local unpack = unpack or table.unpack
@@ -90,6 +90,51 @@ function FY.Hash(s)
         h2 = (h2 * 131 + b) % 2147483587
     end
     return string.format("%d-%d", h1, h2)
+end
+
+-- Yetenek ve esya metinleri icin ceviri kalibi: ESO renk/ikon/baglanti kodlari temizlenir, sayilar
+-- {1}, {2}... olur. Aciklamalardaki sayilar karakterin gucune gore degisir; ceviri kalip uzerinden bir
+-- kez yapilir, sayilar oyunda yerine konur. feride_yoldas/hashing.py:template ile birebir ayni.
+-- Donus: kalip, sayilar (metin olarak).
+function FY.Template(s)
+    s = FY.Str(s)
+    s = s:gsub("|c%x%x%x%x%x%x", "")
+    s = s:gsub("|r", "")
+    s = s:gsub("|t[^|]*|t", "")
+    s = s:gsub("|H[^|]*|h(.-)|h", "%1")
+    s = s:gsub("\r\n", "\n")
+    s = s:gsub("^[ \t\r\n]+", "")
+    s = s:gsub("[ \t\r\n]+$", "")
+    local out, vals, pos = {}, {}, 1
+    while true do
+        local a, b = s:find("%d+", pos)
+        if not a then break end
+        -- ondalik ve binlik: "1.5", "2,300"
+        while true do
+            local c = s:sub(b + 1, b + 1)
+            if c ~= "." and c ~= "," then break end
+            local _, e = s:find("^%d+", b + 2)
+            if not e then break end
+            b = e
+        end
+        out[#out + 1] = s:sub(pos, a - 1)
+        vals[#vals + 1] = s:sub(a, b)
+        out[#out + 1] = "{" .. #vals .. "}"
+        pos = b + 1
+    end
+    out[#out + 1] = s:sub(pos)
+    return table.concat(out), vals
+end
+
+-- Turkce kalibin {n} yerlerine guncel sayilari koyar. color ("ffffff" gibi) verilirse sayilar o renkte.
+function FY.Fill(tr, vals, color)
+    vals = vals or {}
+    return (FY.Str(tr):gsub("{(%d+)}", function(n)
+        local v = vals[tonumber(n)]
+        if v == nil then return "" end
+        if color then return "|c" .. color .. FY.Str(v) .. "|r" end
+        return FY.Str(v)
+    end))
 end
 
 -- "sade" harf kipi: oyun fontunda gorunmeyebilecek ğ ş ı İ harflerini yakinlariyla degistirir.

@@ -34,8 +34,9 @@ DEFAULTS: dict = {
     },
     "eso": {"live_klasoru": ""},
     "kopru": {"acik": True, "yakalama_hz": 12, "yontem": "otomatik"},
+    # yetenek_esya: oyundaki yetenek ve eşya bilgi kutularının Türkçesi (kalıp çevirisi)
     "ceviri": {"otomatik_konusma": True, "otomatik_gorev": True, "oyuna_yaz": True, "kitaplar": False,
-               "ipucu": True},
+               "ipucu": True, "yetenek_esya": True},
     "ses": {"acik": False, "motor": "ahenk", "hiz": 1.0, "otomatik_oku": False, "oyundan_soru_oku": True,
             "python": "", "ahenk_klasoru": "", "piper_model": ""},
     "arayuz": {"port": 8777, "tarayici": "edge"},

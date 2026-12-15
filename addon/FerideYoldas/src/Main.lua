@@ -1,7 +1,7 @@
 -- Feride Yoldas: olaylar, SavedVariables anlik goruntusu ve sohbet komutlari.
 
 local FY = FerideYoldas
-local Collect, Bridge, Panel = FY.Collect, FY.Bridge, FY.Panel
+local Collect, Bridge, Panel, Tooltips = FY.Collect, FY.Bridge, FY.Panel, FY.Tooltips
 
 FY.defaults = {
     kopru = true,      -- piksel koprusu acik mi
@@ -14,6 +14,7 @@ FY.defaults = {
     npc = true,        -- NPC sohbet satirlarini aktar
     panelAcik = false,
     panelSekme = "gorev",
+    bilgiKutusu = true, -- esya ve yetenek bilgi kutularinda Turkce
 }
 
 FY.stateVersion = 0
@@ -158,6 +159,11 @@ function FY.OnBridgeIdle()
     end
 end
 
+-- Kopru kuyrugu bosken: Turkcesi olmayan yetenek/esya kaliplarindan bir parca.
+function FY.OnBridgeFree()
+    Tooltips.SendChunk()
+end
+
 ---------------------------------------------------------------- konusma, olay, kitap
 
 local dialogCounter = 0
@@ -259,6 +265,18 @@ local function RegisterEvents()
     On("EVENT_PLAYER_ACTIVATED", function()
         FY.FullSync()
         if FY.settings.panelAcik then Panel.Show(FY.settings.panelSekme) end
+        -- oturumda bir kez: karakterin yetenek ve esyalarinin Turkcesi olmayanlari (yukleme bitince)
+        if not Tooltips.scanned and not Tooltips.scan then Tooltips.QueueScan(8000) end
+    end)
+
+    -- yeni esya, yeni yetenek hatti
+    On("EVENT_INVENTORY_SINGLE_SLOT_UPDATE", function(_, bagId, slotIndex, isNewItem)
+        if isNewItem and FY.settings.bilgiKutusu ~= false then
+            Tooltips.CheckLink(FY.Api("GetItemLink", bagId, slotIndex, FY.G("LINK_STYLE_DEFAULT")))
+        end
+    end)
+    On("EVENT_SKILL_LINE_ADDED", function()
+        if Tooltips.scanned then Tooltips.QueueScan(5000) end
     end)
 
     -- gorev gunlugu
@@ -359,6 +377,7 @@ local HELP = {
     "/feride hiz <ms>  — çerçeve süresi (50-2000, varsayılan 250)",
     "/feride hucre <px>  — hücre boyu (2-10, varsayılan 3)",
     "/feride kip 1|2  — 1: dayanıklı (varsayılan, HDR'de çalışır), 2: hızlı",
+    "/feride kutu ac|kapat  — eşya ve yetenek bilgi kutularında Türkçe (varsayılan: açık)",
 }
 
 local function Status()
@@ -374,6 +393,12 @@ local function Status()
     FY.Print(string.format("Gönderilen: %d çerçeve, %d mesaj | kuyruk %d | çeviri %d (%s)",
         Bridge.sentFrames, Bridge.sentMessages, Bridge.Pending(), nTr,
         type(v) == "table" and FY.Str(v.olusturma) or "-"))
+    local nKalip = 0
+    if type(v) == "table" and type(v.kalip) == "table" then
+        for _ in pairs(v.kalip) do nKalip = nKalip + 1 end
+    end
+    FY.Print(string.format("Yetenek/eşya Türkçesi: %d hazır | %d bekliyor | gönderilecek %d | bilgi kutusu %s",
+        nKalip, Tooltips.pendingCount, Tooltips.OutboxLeft(), s.bilgiKutusu ~= false and "açık" or "kapalı"))
     if FY.errorCount and FY.errorCount > 0 then
         FY.Print(string.format("Yakalanan hata: %d (son: %s)", FY.errorCount, FY.Str(FY.lastError)))
     end
@@ -454,6 +479,17 @@ function FY.SlashCommand(args)
         local m = tonumber(rest)
         if m == 1 or m == 2 then s.mod = m end
         FY.Print("Kip: " .. ((s.mod == 2) and "2 (hızlı)" or "1 (dayanıklı)"))
+    elseif cmd == "kutu" then
+        local opt = rest:lower()
+        if opt == "kapat" or opt == "off" then
+            s.bilgiKutusu = false
+            Tooltips.StopScan()
+            FY.Print("Bilgi kutularındaki Türkçe kapatıldı.")
+        else
+            s.bilgiKutusu = true
+            Tooltips.QueueScan(500)
+            FY.Print("Eşya ve yetenek bilgi kutularında Türkçe açık. Yeni çeviriler /reloadui sonrası görünür.")
+        end
     elseif cmd == "esitle" or cmd == "eşitle" or cmd == "sync" then
         FY.FullSync()
         FY.Print("Tüm durum yeniden gönderiliyor.")
@@ -490,6 +526,7 @@ local function OnAddOnLoaded(_, addonName)
     if FY.charId == "" then FY.charId = "karakter" end
     CharData()
 
+    FY.Call(Tooltips.Init) -- bilgi kutusu kancalari; hata olsa da eklentinin geri kalani calisir
     RegisterEvents()
 
     local slash = FY.G("SLASH_COMMANDS")

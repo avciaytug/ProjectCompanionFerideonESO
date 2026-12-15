@@ -433,9 +433,13 @@ function isaretler() {
   if (m?.ok) isaret($("#i-model"), "iyi", "Model: hazır", m.ad);
   else isaret($("#i-model"), m ? "kotu" : "", "Model", m?.hata || "denetleniyor");
   const c = durum.ceviri || {};
+  const ka = c.kalip?.adet || {};
+  const kalip = `yetenek ${ka.yetenek || 0}, eşya ${ka.esya || 0}`;
+  const kk = c.kalip?.kuyruk || 0;
   if (c.hata) isaret($("#i-ceviri"), "kotu", "Çeviri: hata", c.hata);
-  else if (c.kuyruk || c.calisiyor) isaret($("#i-ceviri"), "orta", `Çeviri: ${c.kuyruk + (c.calisiyor ? 1 : 0)}`, "Çevrilecek metin sayısı");
-  else isaret($("#i-ceviri"), "iyi", "Çeviri", `${c.adet || 0} çeviri hazır`);
+  else if (c.kuyruk || c.calisiyor) isaret($("#i-ceviri"), "orta", `Çeviri: ${c.kuyruk + (c.calisiyor ? 1 : 0)}`,
+    `Çevrilecek iş sayısı${kk ? ` (${kk} yetenek/eşya metni bekliyor)` : ""}. Hazır: ${kalip}`);
+  else isaret($("#i-ceviri"), "iyi", "Çeviri", `${c.adet || 0} çeviri hazır; ${kalip}`);
 }
 
 let ilkCizim = true;
@@ -618,6 +622,7 @@ async function ayarlariDoldur() {
   $("#a-oto-gorev").checked = !!a.ceviri.otomatik_gorev;
   $("#a-ipucu").checked = !!a.ceviri.ipucu;
   $("#a-kitap").checked = !!a.ceviri.kitaplar;
+  $("#a-yetenek-esya").checked = a.ceviri.yetenek_esya !== false;
   $("#a-oyuna-yaz").checked = !!a.ceviri.oyuna_yaz;
   $("#a-ses").checked = !!a.ses.acik;
   $("#a-motor").value = a.ses.motor;
@@ -655,7 +660,8 @@ $("#kaydet").addEventListener("click", async () => {
     llm: { profiller, sohbet_profili: Number($("#a-sohbet-profili").value), ceviri_profili: Number($("#a-ceviri-profili").value),
            sicaklik: Number($("#a-sicaklik").value), max_tokens: Number($("#a-max").value) },
     ceviri: { otomatik_konusma: $("#a-oto-konusma").checked, otomatik_gorev: $("#a-oto-gorev").checked,
-              ipucu: $("#a-ipucu").checked, kitaplar: $("#a-kitap").checked, oyuna_yaz: $("#a-oyuna-yaz").checked },
+              ipucu: $("#a-ipucu").checked, kitaplar: $("#a-kitap").checked, oyuna_yaz: $("#a-oyuna-yaz").checked,
+              yetenek_esya: $("#a-yetenek-esya").checked },
     ses: { acik: $("#a-ses").checked, motor: $("#a-motor").value, otomatik_oku: $("#a-oto-oku").checked,
            oyundan_soru_oku: $("#a-soru-oku").checked },
     modeller: { ceviri_modeli: $("#a-ceviri-modeli").value, kapat_dk: Number($("#a-kapat-dk").value) || 0 },

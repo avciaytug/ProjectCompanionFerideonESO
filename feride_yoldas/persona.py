@@ -306,6 +306,39 @@ def batch_translation_messages(texts: list[str], glossary: dict[str, str]) -> li
     return [{"role": "system", "content": TRANSLATOR}, {"role": "user", "content": user}]
 
 
+TEMPLATE_TRANSLATOR = """Sen Elder Scrolls Online'ın yetenek ve eşya metinlerini Türkçeye çeviren usta bir oyun çevirmenisin.
+Kurallar:
+- {1}, {2} gibi süslü parantezli yer tutucular oyundaki sayılardır. Her birini aynen ve eksiksiz koru; yeni yer tutucu ekleme. Türkçe cümlede yerleri değişebilir.
+- Yetenek, eşya, set ve büyü adlarını Türkçeye çevir; içindeki kişi, yer, lonca ve tanrı adlarını aynen bırak.
+- Major ve Minor ile başlayan etki adlarını (ör. Major Brutality, Minor Sorcery) aynen bırak.
+- Sözlükteki oyun terimlerini kullan. Kısa, açık ve bilgi kutusuna uygun yaz.
+- Yalnızca çeviriyi yaz; açıklama, not ya da tırnak ekleme."""
+
+TEMPLATE_KINDS = {"yetenek": "yetenek", "esya": "eşya"}
+
+
+def _terms(glossary: dict[str, str], text: str, limit: int = 30) -> list[str]:
+    low = text.lower()
+    return [f"{en} = {tr}" for en, tr in glossary.items() if en.lower() in low][:limit]
+
+
+def template_messages(text: str, glossary: dict[str, str], kind: str = "esya") -> list[dict]:
+    terms = _terms(glossary, text)
+    user = ("Sözlük: " + "; ".join(terms) + "\n\n") if terms else ""
+    user += f"Şu ESO {TEMPLATE_KINDS.get(kind, kind)} metnini Türkçeye çevir:\n<<<\n{text}\n>>>"
+    return [{"role": "system", "content": TEMPLATE_TRANSLATOR}, {"role": "user", "content": user}]
+
+
+def template_batch_messages(texts: list[str], glossary: dict[str, str], kind: str = "esya") -> list[dict]:
+    # çok satırlı metinler toplu çeviriye girmez (translate.request_templates tek tek gönderir)
+    joined = "\n".join(f"{i}) {t}" for i, t in enumerate(texts, 1))
+    terms = _terms(glossary, joined)
+    user = ("Sözlük: " + "; ".join(terms) + "\n\n") if terms else ""
+    user += (f"Aşağıdaki numaralı ESO {TEMPLATE_KINDS.get(kind, kind)} metinlerini Türkçeye çevir. Her satırı aynı "
+             "numarayla, tek satır olarak yaz:\n" + joined)
+    return [{"role": "system", "content": TEMPLATE_TRANSLATOR}, {"role": "user", "content": user}]
+
+
 def tip_messages(quest: dict, tr=None, guide: str | None = None) -> list[dict]:
     block = "\n".join(quest_block(quest, tr))
     if guide:

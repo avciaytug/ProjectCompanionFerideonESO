@@ -120,8 +120,19 @@ class GameReadinessTests(unittest.TestCase):
                 raise models.MemoryShort("dolu")
 
         self.fake.check_memory = check
+        real_start = self.fake.start
+
+        def start(path, port=None, timeout=300):  # gerçek sunucu gibi: takma ad dosya adından
+            srv = real_start(path, port, timeout)
+            srv["alias"] = Path(path).stem
+            return srv
+
+        self.fake.start = start
         self.assertEqual(self.app.ensure_models("oyun"), ["gemma-4-12b-it-Q8_0"])  # büyük sığmadı: küçüğü
         self.assertEqual(self.fake.started, [("C:/m/gemma-4-12b-it-Q8_0.gguf", self.port)])
+        prof = self.app.settings.profile("ceviri")  # aynı portta açılan modelin adı profile yazılır
+        self.assertEqual(prof["model"], "gemma-4-12b-it-Q8_0")
+        self.assertEqual(prof["ad"], f"gemma-4-12b-it-Q8_0 ({self.port})")
         self.assertIn("hazır", self.app.notice["metin"])
         self.app.stop_auto_models()
         self.short = {"26B", "12b"}  # ikisi de sığmıyor: bellek uyarısı, model açılmaz
@@ -129,6 +140,7 @@ class GameReadinessTests(unittest.TestCase):
         self.assertIn("belleği dolu", self.app.notice["metin"])
         self.short = set()
         self.assertEqual(self.app.ensure_models("tekrar"), ["gemma-4-26B-A4B-it-Q8_0"])  # bellek boşalınca büyüğü
+        self.assertEqual(self.app.settings.profile("ceviri")["model"], "gemma-4-26B-A4B-it-Q8_0")
 
     def test_running_translation_model_is_left_alone(self):
         FakeClient.up.add(f"http://127.0.0.1:{self.port}/v1")

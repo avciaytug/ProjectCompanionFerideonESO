@@ -438,6 +438,8 @@ class FerideApp:
                 if srv["base_url"].rstrip("/") != (prof.get("base_url") or "").rstrip("/"):
                     idx = self._ensure_profile(srv)
                     self.settings.update({"llm": {f"{target}_profili": idx}})
+                else:
+                    self._refresh_profile(target, srv)  # aynı port, başka model (ör. yedek ya da yeni seçilen)
                 started.append(m["ad"])
             self._avoid_ide_server()
             self.check_health()
@@ -754,6 +756,20 @@ class FerideApp:
         self.chat_log.clear()
 
     # ------------------------------------------------------------ model seçimi (FerIDE modelleri)
+    def _refresh_profile(self, target: str, server: dict):
+        """Profilin portunda başka bir model açıldıysa profilin adı ve model alanı ona göre güncellenir
+        (istekler doğru model adıyla gitsin, pencerede doğru ad görünsün)."""
+        llm = self.settings.get("llm")
+        profiles = llm["profiller"]
+        idx = int(llm.get(f"{target}_profili", 0) or 0)
+        if not 0 <= idx < len(profiles):
+            return
+        fresh = models.profile_for(server)
+        p = profiles[idx]
+        if p.get("model") != fresh["model"] or p.get("ad") != fresh["ad"]:
+            p.update({"ad": fresh["ad"], "model": fresh["model"]})
+            self.settings.update({"llm": {"profiller": profiles}})
+
     def _ensure_profile(self, server: dict) -> int:
         llm = self.settings.get("llm")
         profiles = llm["profiller"]

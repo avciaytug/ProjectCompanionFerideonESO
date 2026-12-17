@@ -120,6 +120,16 @@ def cmd_start(args) -> int:
     token = load_token(data_dir() / "anahtar.txt")
     preferred = args.port or int(settings.get("arayuz.port", 8777))
     running = find_instance(preferred, token)
+    catch_up = bool(getattr(args, "bekleyenler", False))
+    if catch_up:
+        from . import capture
+
+        if running:
+            print("Feride zaten çalışıyor; bekleyen çevirileri o bitirir.")
+            return 0
+        if capture.find_eso_window():
+            print("Oyun açık: bekleyen çeviriler oyun kapanınca yapılır.")
+            return 1
     if running and getattr(args, "oyunla", False):
         reattach_instance(running, token)  # oyun açılmadan önce: yeni oyuna bağlansın
     if getattr(args, "oyunu_ac", False):
@@ -139,6 +149,9 @@ def cmd_start(args) -> int:
     port = pick_port(preferred)
     server = FerideServer(app, port, token=token)
     app.start()
+    if catch_up:
+        app.begin_catch_up()
+        print("Bekleyen çeviriler yapılıyor; bitince (ya da oyun açılınca) Feride kapanır.")
     url = server.url
     print(f"Feride Yoldaş {__version__} çalışıyor: {url}")
     live = app.live_dir()
@@ -414,7 +427,9 @@ def main(argv=None) -> int:
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--pencere-yok", action="store_true", help="pencere açma, yalnız sunucu")
     p.add_argument("--oyunla", action="store_true",
-                   help="oyun, ESO başlatıcısı ve Feride penceresi kapanınca Feride de kendini kapatsın")
+                   help="oyun kapanınca Feride de kapansın (önce bekleyen toplu çeviriyi görünmeden bitirir)")
+    p.add_argument("--bekleyenler", action="store_true",
+                   help="oyun kapalıyken bekleyen yetenek/eşya/set/CP çevirilerini bitir ve kapan")
     p.add_argument("--oyunu-ac", action="store_true", help="oyunu da başlat (varsayılan: Steam)")
     p = sub.add_parser("kur", help="eklentiyi ESO AddOns klasörüne kur")
     p.add_argument("--evet", action="store_true", help="onay sormadan kur")

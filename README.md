@@ -125,6 +125,7 @@ Kısayollar silindiyse: Ayarlar → Oyunla birlikte başlatma → "Masaüstü k�
 
 **Diğer komutlar:**
 - `python -m feride_yoldas [baslat|kur|durum|demo|kopru-testi|bilgi-indir|model-baslat <ad>|kisayollar|kapat|baslangic ac|kapat|durum|ayarla <anahtar> <değer>]`
+- `baslat --bekleyenler --pencere-yok`: oyun kapalıyken bekleyen yetenek/eşya/set/CP çevirilerini bitirir, çeviri modelini kapatıp kendisi de kapanır; bu sırada oyun açılırsa hemen kapanır.
 - `baslat --oyunla --oyunu-ac --pencere-yok`: "ESO + Feride" kısayolunun yaptığı. `--oyunla` olmadan (ör. `Feride.bat`) Feride Ctrl+C ya da "Feride'yi kapat" ile kapanana dek çalışır.
 - `kapat`: çalışan Feride'yi kapatır. `baslangic ac`: isterseniz Windows açılışında arka planda başlatır (varsayılan kapalı).
 - `demo`: oyun olmadan, örnek veri ve gerçek yerel modelle dener.
@@ -136,12 +137,12 @@ py -3.12 -m pip install -r requirements-dev.txt
 py -3.12 -m unittest discover -s tests -v
 ```
 
-139 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
+141 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
 - Eklenti gerçek Lua 5.1'de (lupa), ESO API'sini taklit eden katı bir ortamda yüklenir. Olmayan bir API ya da tanımsız bir global kullanılırsa test düşer.
 - Şerit piksele çevrilip Python çözücüsüyle uçtan uca okunur: UI ölçekleri, hücre boyları, gürültü ve ölçülen HDR eğrisiyle.
 - Yetenek ve eşya bilgi kutuları: Lua ile Python kalıp kuralının 600+ rastgele metinde aynı sonucu verdiği, bilgi kutusuna sayıları yerine konmuş Türkçe satırların eklendiği, eksiklerin istendiği, tarama sırası ve parça parça gönderim, kanca hatasının oyunun bilgi kutusunu bozmadığı, toplu çeviride yer tutucu denetimi ve yeniden deneme; zırh, silah, kalkan ve takı özellik satırları, yetenek süre/menzil/alan/maliyet satırları, tabloda olmayan adın çeviriye gönderilmesi; İngilizce bırakılan adların yeniden çevrilmesi ve büyük harfli başlıklar.
 - Şampiyon puanı ve set koleksiyonu bilgi kutuları; taramanın şampiyon puanlarını ve oyuncuda olmayan setleri de bulup veri şeridini kullanmadan kayıt dosyasına yazması; `/fsor` ile panelin Sohbet sekmesinde açılması ve sürümde bir kez gösterilen hatırlatma.
-- Oyunu yormayan çeviri: toplu işlerin oyun öndeyken beklemesi, sürmekte olan toplu işin oyun öne gelince bırakılıp sıraya dönmesi, konuşma ve bakılan bilgi kutusunun beklememesi, bozuk çeviri sayacının oturumlar arası saklanması; oyun kapanınca bekleyen çeviriyi bitirip kapanma (süre sınırı, model kapalıysa hemen), oyun Feride'siz yeniden açılınca kapanma ve yeni oyun için model başlatmama, "ESO + Feride" ile yeniden bağlanma.
+- Oyunu yormayan çeviri: toplu işlerin oyun öndeyken beklemesi, sürmekte olan toplu işin oyun öne gelince bırakılıp sıraya dönmesi, konuşma ve bakılan bilgi kutusunun beklememesi, bozuk çeviri sayacının oturumlar arası saklanması; oyun kapanınca bekleyen çeviriyi bitirip kapanma (süre sınırı, model kapalıysa hemen), oyun Feride'siz yeniden açılınca kapanma ve yeni oyun için model başlatmama, "ESO + Feride" ile yeniden bağlanma, oyun kapalıyken bekleyenleri bitirip kapanma (`--bekleyenler`).
 - FerIDE koruması: FerIDE'nin sunucusunun süreç bilgisinden tanınması, aynı model FerIDE'de açıksa onunkinin kullanılmaması, sohbetin ve çevirinin o sunucuya hiç istek göndermemesi.
 - Model belleği ve kesintiler: sayfa dosyası payı hesabı, oyun sürerken modelin yeniden denenmesi, model kapalıyken ya da yüklenirken işlerin korunması, sohbetin çeviri modeline düşmesi, baktığın eşyanın çevirisi hazır olunca gelen /reloadui bildirimi.
 - SavedVariables okuyucu, çeviri ve sohbet akışı (sahte yerel sunucuyla), altyazı kuralları, model yöneticisi, UESP ayrıştırıcı ve aşama eşleştirme, kurulum, yerel sunucu güvenliği, masaüstü kısayolları, katman pencerelerinin tıklama geçiren stili ve "oyunla" kipinin kapanma kuralları da test edilir.

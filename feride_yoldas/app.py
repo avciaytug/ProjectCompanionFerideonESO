@@ -106,6 +106,7 @@ class FerideApp:
         self.close_settle = 12.0          # oyun kapandıktan sonra kayıt dosyasının (SV) okunması için bekleme
         self.after_game_at: float | None = None
         self._eso_gone_after_game = False  # oyun kapandıktan sonra ESO süreçleri bir kez tamamen bitti mi
+        self.catch_up = False              # yalnızca oyun kapalıyken bekleyen çeviriyi bitirmek için açıldı
         self.alive_at: float | None = None
         self.on_exit = None              # ana döngüyü bitiren çağrı (__main__ verir)
         self.exit_reason = ""
@@ -254,7 +255,7 @@ class FerideApp:
                 running = False
             # önce: oyun Feride'siz yeniden açıldıysa onun için model başlatılmasın
             if self.exit_with_game and self._should_exit(running):
-                if self.exit_reason != "oyun Feride'siz yeniden açıldı":
+                if not self.exit_reason:
                     self.exit_reason = ("oyun kapandı" if self.game_seen else
                                         ("başlatıcı ya da pencere kapandı" if self.alive_at else "oyun açılmadı"))
                 self.request_exit(self.exit_reason)
@@ -326,10 +327,23 @@ class FerideApp:
             self.exit_reason = "oyun Feride'siz yeniden açıldı"
             return True
         health = (self.health or {}).get("ceviri")
-        if isinstance(health, dict) and health.get("ok") is False:
-            return True  # çeviri modeli kapalı: bekleyecek bir iş yok
+        if isinstance(health, dict) and health.get("ok") is False and not self._ensure_lock.locked():
+            return True  # çeviri modeli kapalı (açılmıyor da): bekleyecek bir iş yok
         limit = float(self.settings.get("ceviri.oyun_sonrasi_dk", 60) or 0) * 60
-        return not (waited < limit and self.translator.bulk_left() > 0)
+        done = not (waited < limit and self.translator.bulk_left() > 0)
+        if done and self.catch_up:
+            self.exit_reason = "bekleyen çeviriler bitti" if waited < limit else "süre doldu"
+        return done
+
+    def begin_catch_up(self):
+        """Oyun kapalıyken (ör. yeni sürüm kurulunca) bekleyen toplu çeviriyi bitirir, sonra kapanır. Oyun açılırsa
+        hemen kapanır (oyunla yarışmaz). Çeviri modelini kendisi açar, kapanırken kapatır."""
+        self.catch_up = True
+        self.exit_with_game = True
+        self.game_seen = True
+        self.after_game_at = time.time()
+        self._eso_gone_after_game = False
+        threading.Thread(target=self.ensure_models, args=("elle",), name="feride-hazirla", daemon=True).start()
 
     def reattach(self):
         """Oyunla kipinde (ör. "ESO + Feride" yeniden tıklandı) oyun kapalıyken çalışan Feride yeni oyunu bekler."""

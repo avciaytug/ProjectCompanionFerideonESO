@@ -227,6 +227,31 @@ class GameReadinessTests(unittest.TestCase):
         self.assertTrue(wait_for(lambda: self.exits))
         self.assertEqual(self.exits, ["oyun kapandı"])
 
+    def test_catch_up_starts_model_translates_then_exits(self):
+        self._game_mode()
+        self.bulk = 4
+        self._run_loop()
+        self.app.begin_catch_up()  # oyun kapalıyken: bekleyen çeviriyi bitir
+        self.assertTrue(wait_for(lambda: self.app.auto_started == [4242]))  # model kendisi açtı
+        time.sleep(0.3)
+        self.assertEqual(self.exits, [])
+        self.bulk = 0
+        self.assertTrue(wait_for(lambda: self.exits))
+        self.assertEqual(self.exits, ["bekleyen çeviriler bitti"])
+        self.assertEqual(self.fake.stopped, [4242])
+
+    def test_catch_up_gives_way_to_the_game(self):
+        self._game_mode()
+        self.bulk = 4
+        self._run_loop()
+        self.app.begin_catch_up()
+        self.assertTrue(wait_for(lambda: self.app.auto_started == [4242]))
+        time.sleep(0.2)
+        self.running = True  # kullanıcı oyunu (Feride'siz) açtı
+        self.assertTrue(wait_for(lambda: self.exits))
+        self.assertEqual(self.exits, ["oyun Feride'siz yeniden açıldı"])
+        self.assertEqual(self.fake.stopped, [4242])
+
     def test_bulk_translation_waits_only_while_game_is_in_front(self):
         self.assertTrue(self.app.bulk_allowed())  # oyun kapalı
         self.app.game_running = True

@@ -13,6 +13,8 @@ from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+import yalitim  # noqa: E402,F401 - gerçek ESO klasörüne dokunulmasın
 
 from feride_yoldas import bilgi, persona  # noqa: E402
 from feride_yoldas.state import GameState  # noqa: E402

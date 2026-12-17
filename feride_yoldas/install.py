@@ -59,6 +59,9 @@ def candidate_live_dirs() -> list[Path]:
 
 
 def find_live_dir(configured: str = "") -> Path | None:
+    """ESO "live" klasörü: ayardaki yol, yoksa FERIDE_YOLDAS_ESO_LIVE ortam değişkeni, o da yoksa Belgeler'de arama.
+    Ayarlanmış yol yoksa (klasör değilse) None: başka bir yere düşülmez."""
+    configured = configured or os.environ.get("FERIDE_YOLDAS_ESO_LIVE", "")
     if configured:
         p = Path(configured)
         return p if p.is_dir() else None

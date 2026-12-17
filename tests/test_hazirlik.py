@@ -12,6 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+import yalitim  # noqa: E402,F401 - gerçek ESO klasörüne dokunulmasın
 
 
 def wait_for(cond, timeout=5.0):

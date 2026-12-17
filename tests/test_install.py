@@ -10,6 +10,36 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+import yalitim  # noqa: E402,F401 - gerçek ESO klasörüne dokunulmasın
+
+
+class IsolationTests(unittest.TestCase):
+    def test_tests_never_find_the_real_eso_folder(self):
+        from feride_yoldas import install
+
+        self.assertIsNone(install.find_live_dir(""))  # Belgeler'deki gerçek klasör bulunmaz
+        self.assertEqual(install.find_live_dir(str(ROOT)), ROOT)  # açıkça verilen yol yine geçerli
+
+    def test_app_without_eso_setting_writes_no_veri_file(self):
+        from feride_yoldas.app import FerideApp
+        from feride_yoldas.config import Settings
+
+        tmp = tempfile.mkdtemp(prefix="feride-yalitim-")
+        os.environ["FERIDE_YOLDAS_VERI"] = str(Path(tmp) / "veri")  # gerçek veri klasörü de açılmasın
+        try:
+            app = FerideApp(Settings(Path(tmp) / "ayarlar.json"), bridge_source=lambda: None,
+                            game_running_fn=lambda: False, eso_process_fn=lambda: False,
+                            game_focused_fn=lambda: False)
+            try:
+                self.assertIsNone(app.live_dir())
+                self.assertIsNone(app.addon_dir())
+                self.assertIsNone(app.translator.maybe_write_veri(force=True))
+            finally:
+                app.close()
+        finally:
+            os.environ.pop("FERIDE_YOLDAS_VERI", None)
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class InstallTests(unittest.TestCase):

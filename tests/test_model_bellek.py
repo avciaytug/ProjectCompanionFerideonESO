@@ -135,9 +135,13 @@ class AppCase(unittest.TestCase):
         settings = Settings(Path(self.tmp) / "ayarlar.json")
         settings.update({"kopru": {"acik": False}, "katman": {"acik": False}, **kw.pop("settings", {})})
         self.app = FerideApp(settings, bridge_source=lambda: None, **kw)
+        # bu bilgisayardaki gerçek llama-server süreçleri testleri etkilemesin (FerIDE koruması ayrıca sınanır)
+        self.app.servers.foreign_ports = lambda *a, **k: set()
         return self.app
 
     def tearDown(self):
+        if not hasattr(self, "app"):
+            return
         self.app.stop()
         self.app.close()
         if self.old_env is None:
@@ -283,6 +287,95 @@ class ChatFallbackTests(AppCase):
 
         self.assertTrue(wait_for(got_error))
         self.assertIn("ulaşılamadı", next(e for e in seen if e.get("tur") == "sohbet_hata")["hata"])
+
+
+class IdeServerGuardTests(AppCase):
+    """FerIDE'nin model sunucusu (FerIDE'nin llama-server'ı, Feride başlatmadı) hiçbir iş için kullanılmaz:
+    FerIDE'nin önbelleği boşalırsa FerIDE'nin her adımı dakikalarca uzar."""
+
+    def test_foreign_ports_and_cmdline(self):
+        from feride_yoldas import models
+
+        ide_exe = str(models.FERIDE_HOME / "bin" / "llama-cpp" / "b1" / "llama-server.exe")
+        info = models.parse_cmdline(f'"{ide_exe}"  -m "C:\\m\\qwen.gguf" --host 127.0.0.1 --port 8080')
+        self.assertEqual((info["exe"], info["port"]), (ide_exe, 8080))
+        self.assertTrue(models.is_feride_binary(ide_exe))
+        self.assertFalse(models.is_feride_binary("D:/llama/llama-server.exe"))
+        tmp = tempfile.mkdtemp(prefix="feride-ide-")
+        try:
+            sm = models.ServerManager(Path(tmp), None)
+            sm._save([{"pid": 12, "yol": "C:/m/gemma.gguf", "port": 8085}])
+            running = [
+                {"pid": 11, "port": 8080, "yol": "C:/m/qwen.gguf", "exe": ide_exe},           # FerIDE'nin
+                {"pid": 12, "port": 8085, "yol": "C:/m/gemma.gguf", "exe": ide_exe},          # Feride'nin
+                {"pid": 13, "port": 9000, "yol": "C:/m/x.gguf", "exe": "D:/llama/llama-server.exe"},  # kullanıcının
+            ]
+            self.assertEqual(sm.foreign_ports(servers=running), {8080})
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_same_model_open_in_feride_is_not_reused(self):
+        from unittest import mock
+
+        from feride_yoldas import models
+
+        ide_exe = str(models.FERIDE_HOME / "bin" / "llama-cpp" / "b1" / "llama-server.exe")
+        path = "C:/m/gemma-4-12b-it-Q8_0.gguf"
+        ide = {"pid": 21, "port": 8080, "yol": path, "exe": ide_exe, "alias": "g",
+               "base_url": "http://127.0.0.1:8080/v1"}
+        settings = type("S", (), {"get": lambda self, key, default=None: default})()
+        tmp = tempfile.mkdtemp(prefix="feride-ide-")
+        try:
+            sm = models.ServerManager(Path(tmp), settings)
+            with mock.patch.object(models, "installed_models", lambda extra=(): [{"yol": path}]), \
+                    mock.patch.object(models, "running_servers", lambda max_age=5.0: [ide]), \
+                    mock.patch.object(models, "llama_server_path", lambda: None):
+                with self.assertRaises(RuntimeError):  # FerIDE'ninkini döndürmedi, kendi sunucusunu açmaya çalıştı
+                    sm.start(path)
+                sm._save([{"pid": 21, "yol": path, "port": 8080}])  # bizim başlattığımız: yeniden kullanılır
+                self.assertEqual(sm.start(path)["pid"], 21)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_feride_never_sends_work_to_ferides_server(self):
+        with FakeLLM(lambda body: "FerIDE yanıtı") as ide, FakeLLM(lambda body: "Feride yanıtı") as own:
+            ide_port = int(ide.url.split(":")[2].split("/")[0])
+            app = self.make_app(game_running_fn=lambda: False, eso_process_fn=lambda: False,
+                                settings={"llm": {"profiller": [ide.profile(ad="Qwen3.8 27B (8080)"),
+                                                                own.profile(ad="gemma"),
+                                                                {"ad": "kapalı", "model": "",
+                                                                 "base_url": f"http://127.0.0.1:{closed_port()}/v1"}],
+                                                  "sohbet_profili": 0, "ceviri_profili": 1, "zaman_asimi": 5}})
+
+            class Guard:
+                def foreign_ports(self):
+                    return {ide_port}
+
+            app.servers = Guard()
+            health = app.check_health()
+            self.assertFalse(health["sohbet"]["ok"])
+            self.assertIn("FerIDE", health["sohbet"]["hata"])
+            self.assertTrue(health["ceviri"]["ok"])
+            with self.assertRaises(ValueError):
+                app.select_model(base_url=ide.url)
+            app.chat("Orada mısın?")  # sohbet Feride'nin modeline düşer
+            self.assertTrue(wait_for(lambda: len(app.history) == 2))
+            self.assertEqual(app.history[1]["content"], "Feride yanıtı")
+            self.assertTrue(wait_for(lambda: not app.chat_busy))
+            # çeviri sunucusu kapalıyken işler FerIDE'nin sunucusuna düşmez, bekler
+            app.settings.update({"llm": {"ceviri_profili": 2}})
+            app.translator.retry_wait = 0.05
+            app.translator.request_templates(["Sword"], "esya", prio=5)
+            app.translator.start()
+            self.assertTrue(wait_for(lambda: "bekliyor" in app.translator.last_error, 10))
+            self.assertEqual(app.translator.template_queue(), 1)
+            self.assertEqual(ide.requests, [])
+            # sohbet için ayrı model seçilmemiş: sohbet de Feride'nin çeviri profiline geçer
+            app.settings.update({"llm": {"ceviri_profili": 1}})
+            app._avoid_ide_server()
+            self.assertEqual(app.settings.get("llm.sohbet_profili"), 1)
+            self.assertTrue(wait_for(lambda: app.translator.template_queue() == 0, 10))
+            self.assertEqual(ide.requests, [])
 
 
 class UrgentNoticeTests(AppCase):

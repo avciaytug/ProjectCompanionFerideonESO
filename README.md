@@ -6,7 +6,7 @@ Feride, The Elder Scrolls Online'da (ESO) yanında yürüyen, Türkçe konuşan 
 
 - Aktif görevini, adımlarını, hedeflerini, bulunduğun bölgeyi ve NPC konuşmalarını oyundan **canlı** bilir.
 - NPC konuşmalarını ve seçenekleri oyunun üstünde **Türkçe altyazı** olarak gösterir.
-- **Yetenek ve eşya** bilgi kutularının altına Türkçesini ekler: ad, açıklama, set bonusları, efsun, özellik ve hikâye metni. Sayılar karakterine göre güncel kalır.
+- **Yetenek ve eşya** bilgi kutularının altına Türkçesini ekler: ad, tür ve özellikler (zırh türü, zırh değeri, seviye; yetenekte kullanım süresi, hedef, menzil, süre, maliyet), açıklama, set bonusları, efsun, özellik ve hikâye metni. Sayılar karakterine göre güncel kalır.
 - Oyun içi panelden ya da ayrı penceresinden onunla **Türkçe sohbet** edersin.
 - Yıllardır açık kalmış bir görevde **"nerede kalmıştım?"** diye sorabilirsin. Feride görev günlüğünü ve yerel **UESP bilgi tabanını** eşleştirip hikâyeyi hatırlatır, şu anki adımı ve sıradakini söyler.
 - Tamamen **yerel** çalışır: model kendi bilgisayarındaki llama.cpp sunucusudur; oyun belleğine dokunulmaz, oyuna girdi gönderilmez.
@@ -81,6 +81,7 @@ Kısayollar silindiyse: Ayarlar → Oyunla birlikte başlatma → "Masaüstü k�
 
 - **Sohbet:** NPC konuştukça Türkçe kartlar akar. Kısa yol düğmeleri: Ne yapmalıyım? / Görevlerim: nerede kaldım? / Görevi anlat / Son konuşma / Hikâye özeti / Bu bölge.
 - **Model:** Sohbetin üstündeki listede FerIDE'de ve Feride'de kurulu GGUF modelleri görünür. Kapalı bir modeli seçince yerel llama-server ile başlatılır; bellek yetmiyorsa Feride uyarır. Aynı ekran kartında başka bir model (ör. FerIDE'nin) uzun bir iş yaparken çeviri yavaşlar.
+- **FerIDE'nin modeline dokunmaz:** FerIDE'nin kendi llama-server'ıyla çalışan ve Feride'nin başlatmadığı bir model sunucusuna (ör. FerIDE'nin 8080'deki sunucusu) Feride hiçbir iş göndermez; o sunucu listede de görünmez. FerIDE'nin önbelleği boşalırsa FerIDE'nin her adımı dakikalarca uzar. Sohbet ayarı böyle bir sunucuyu gösteriyorsa sohbet de Feride'nin kendi çeviri modelini kullanır.
 - **Görevler:** Görevlerin Türkçesi ve Feride ipucu. Her görevde "Nerede kalmıştım? Devam et" düğmesi var.
 - **Günlük:** Olaylar, kitaplar ve NPC sözleri.
 - **Ayarlar:** Model profilleri, çeviri, altyazı katmanı, ses, köprü teşhisi, eklenti kurulumu, UESP bilgi tabanı güncellemesi, masaüstü kısayolları ve "Feride'yi kapat".
@@ -93,6 +94,8 @@ Kısayollar silindiyse: Ayarlar → Oyunla birlikte başlatma → "Masaüstü k�
 **Yetenek ve eşya bilgi kutuları:**
 
 - Bir eşyanın ya da yeteneğin üstüne gelince oyunun kendi bilgi kutusunun altında, ince bir çizginin ardından Türkçesi görünür: altın renkte ad, altında açıklama ve set bonusları, en altta soluk renkte hikâye metni. Eşyalar (çanta, giyilenler, banka, ganimet, dükkân, lonca mağazası, posta, sohbet bağlantıları), yetenek penceresi (aktif yetenekler, biçim değişimleri, pasifler) ve hareket çubuğu desteklenir.
+- Adın altında özellik satırları hemen (model beklemeden) Türkçe yazılır: eşyada "Göğüs · Ağır zırh · Efsanevi", "Zırh 2772 · Seviye 50 · Şampiyon puanı 160", efsun adı ve "Özellik: İlahi"; yetenekte "Kullanım süresi: Anında · Hedef: Alan · Menzil: 28 metre", süre, bekleme süresi ve maliyet. Türkçe adlar eklentideki sabit bir tablodan gelir (oyunun sabitleri adlarıyla aranır); tabloda olmayan yeni bir ad oyunun İngilizcesiyle görünür ve modele çevrilmek üzere hemen istenir.
+- Çevirmen adları da Türkçeye çevirir ("Soul Trap" → "Ruh Tuzağı"); model bir adı İngilizce bırakırsa bir kez daha, açık talimatla çevrilir, yine aynı kalırsa özel ad sayılır. Önceki sürümün İngilizce bıraktığı adlar Feride açılınca yeniden sıraya girer. "Major/Minor" etkilerinin yanına Türkçesi yazılır: "Major Brutality (Büyük Vahşet)". BÜYÜK HARFLİ başlıklar cümle gibi çevrilip Türkçe kurala göre büyütülür.
 - Oyuna girince eklenti karakterin giydiklerini, yeteneklerini, çantasını ve bankasını tarar; Türkçesi olmayan metinleri veri şeridiyle azar azar Feride'ye gönderir (ilk seferde birkaç dakika sürer, şerit bu sırada görünür). Feride bunları yerel modelle arka planda çevirir; görev ve konuşma çevirileri her zaman önce gelir.
 - Türkçesi henüz olmayan kısımda "(Türkçesi hazırlanıyor...)" yazar ve o metin hemen öne alınır. Hazır olan çeviriler `/reloadui` ya da sonraki girişte görünür; Feride bunu ekranda kısa bir bildirimle hatırlatır.
 - Masaüstü penceresinde Ayarlar → Çeviri → "Yetenek ve eşya bilgi kutularını çevir" ile kapatılabilir. Oyunda `/feride kutu kapat` bilgi kutusundaki Türkçeyi gizler.
@@ -129,10 +132,11 @@ py -3.12 -m pip install -r requirements-dev.txt
 py -3.12 -m unittest discover -s tests -v
 ```
 
-115 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
+121 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
 - Eklenti gerçek Lua 5.1'de (lupa), ESO API'sini taklit eden katı bir ortamda yüklenir. Olmayan bir API ya da tanımsız bir global kullanılırsa test düşer.
 - Şerit piksele çevrilip Python çözücüsüyle uçtan uca okunur: UI ölçekleri, hücre boyları, gürültü ve ölçülen HDR eğrisiyle.
-- Yetenek ve eşya bilgi kutuları: Lua ile Python kalıp kuralının 600+ rastgele metinde aynı sonucu verdiği, bilgi kutusuna sayıları yerine konmuş Türkçe satırların eklendiği, eksiklerin istendiği, tarama sırası ve parça parça gönderim, kanca hatasının oyunun bilgi kutusunu bozmadığı, toplu çeviride yer tutucu denetimi ve yeniden deneme.
+- Yetenek ve eşya bilgi kutuları: Lua ile Python kalıp kuralının 600+ rastgele metinde aynı sonucu verdiği, bilgi kutusuna sayıları yerine konmuş Türkçe satırların eklendiği, eksiklerin istendiği, tarama sırası ve parça parça gönderim, kanca hatasının oyunun bilgi kutusunu bozmadığı, toplu çeviride yer tutucu denetimi ve yeniden deneme; zırh, silah, kalkan ve takı özellik satırları, yetenek süre/menzil/alan/maliyet satırları, tabloda olmayan adın çeviriye gönderilmesi; İngilizce bırakılan adların yeniden çevrilmesi ve büyük harfli başlıklar.
+- FerIDE koruması: FerIDE'nin sunucusunun süreç bilgisinden tanınması, aynı model FerIDE'de açıksa onunkinin kullanılmaması, sohbetin ve çevirinin o sunucuya hiç istek göndermemesi.
 - Model belleği ve kesintiler: sayfa dosyası payı hesabı, oyun sürerken modelin yeniden denenmesi, model kapalıyken ya da yüklenirken işlerin korunması, sohbetin çeviri modeline düşmesi, baktığın eşyanın çevirisi hazır olunca gelen /reloadui bildirimi.
 - SavedVariables okuyucu, çeviri ve sohbet akışı (sahte yerel sunucuyla), altyazı kuralları, model yöneticisi, UESP ayrıştırıcı ve aşama eşleştirme, kurulum, yerel sunucu güvenliği, masaüstü kısayolları, katman pencerelerinin tıklama geçiren stili ve "oyunla" kipinin kapanma kuralları da test edilir.
 

@@ -82,6 +82,40 @@ GAME_TERMS = {
     "meters": "metre",
     "({1} items)": "({1} parça)",
     "({1} item)": "({1} parça)",
+    "While slotted": "Yetenek çubuğundayken",
+    "Movement Speed": "Hareket Hızı",
+    "Maximum Magicka": "Maksimum Magicka",
+    "Maximum Stamina": "Maksimum Stamina",
+    "Max Magicka": "Maksimum Magicka",
+    "Max Stamina": "Maksimum Stamina",
+    "Status effect": "durum etkisi",
+    "Bash": "Darbe",
+    "Block": "Blok",
+    "Interrupt": "Kesme",
+    "One Hand and Shield": "Tek El ve Kalkan",
+    "Dual Wield": "Çift Silah",
+    "Two Handed": "İki Elli Silah",
+    "Destruction Staff": "Yıkım Asası",
+    "Restoration Staff": "Şifa Asası",
+    "Light Armor": "Hafif Zırh",
+    "Medium Armor": "Orta Zırh",
+    "Heavy Armor": "Ağır Zırh",
+    "Mages Guild": "Büyücüler Loncası",
+    "Fighters Guild": "Savaşçılar Loncası",
+    "Psijic Order": "Psijic Tarikatı",
+    "Soul Magic": "Ruh Büyüsü",
+    "Alliance War": "İttifak Savaşı",
+    "Werewolf": "Kurt Adam",
+    "Vampire": "Vampir",
+    "Hireling": "Yardımcı",
+    "Champion Points": "Şampiyon Puanı",
+    "Blacksmithing": "Demircilik",
+    "Clothing": "Terzilik",
+    "Woodworking": "Ağaç İşçiliği",
+    "Jewelry Crafting": "Kuyumculuk",
+    "Alchemy": "Simya",
+    "Enchanting": "Efsunculuk",
+    "Provisioning": "Aşçılık",
 }
 
 TEMPLATE_KINDS = ("yetenek", "esya")
@@ -100,6 +134,33 @@ def _clean_output(text: str) -> str:
     if t.endswith(">>>"):
         t = t[:-3]
     return t.strip().strip('"').strip()
+
+
+_NON_WORD = re.compile(r"[^\w{}]+")
+SAME_MARK = "|ayni"  # kalip.model sonunda: ikinci denemede de aynı kaldı (özel ad), yeniden çevrilmez
+
+
+def _same_text(src: str, tr: str) -> bool:
+    """Çeviri kaynağın aynısı mı (model İngilizce bırakmış)."""
+    a = _NON_WORD.sub(" ", (src or "").lower()).split()
+    return bool(a) and a == _NON_WORD.sub(" ", (tr or "").lower()).split()
+
+
+def _all_caps(text: str) -> bool:
+    letters = [c for c in text if c.isalpha()]
+    return len(letters) >= 4 and all(c.isupper() for c in letters)
+
+
+def _sentence_case(text: str) -> str:
+    low = text.lower()
+    for i, c in enumerate(low):
+        if c.isalpha():
+            return low[:i] + c.upper() + low[i + 1:]
+    return low
+
+
+def _tr_upper(text: str) -> str:
+    return text.replace("i", "İ").upper()
 
 
 def _needs_translation(text: str) -> bool:
@@ -173,6 +234,20 @@ class TranslationCache:
                             (lua_hash(tpl), tpl, tr, model, kind, int(time.time())))
             self.db.commit()
             self.version += 1
+
+    def drop_untranslated_templates(self) -> list[tuple[str, str]]:
+        """Modelin çevirmeden bıraktığı (kaynağın aynısı) kalıpları siler ki yeniden çevrilsinler. İkinci denemede
+        de aynı kalanlar (özel ad; model sütunu SAME_MARK ile biter) silinmez. Dönüş: (kalıp, tür) listesi."""
+        with self.lock:
+            rows = self.db.execute("SELECT anahtar, kaynak, tr, model, tur FROM kalip").fetchall()
+            drop = [(a, k, tur) for a, k, tr, model, tur in rows
+                    if _same_text(k, tr) and not (model or "").endswith(SAME_MARK)]
+            for a, _, _ in drop:
+                self.db.execute("DELETE FROM kalip WHERE anahtar=?", (a,))
+            if drop:
+                self.db.commit()
+                self.version += 1
+        return [(k, tur or "") for _, k, tur in drop]
 
     def export_templates(self, limit: int = 40000) -> dict[str, str]:
         with self.lock:
@@ -312,6 +387,13 @@ class Translator(threading.Thread):
             self._push(prio, {"type": "kalip", "texts": batch, "kind": kind})
         return len(todo)
 
+    def retry_untranslated(self) -> int:
+        """Eski sürümün İngilizce bıraktığı yetenek/eşya kalıplarını yeniden çeviri sırasına koyar."""
+        by_kind: dict[str, list[str]] = {}
+        for text, kind in self.cache.drop_untranslated_templates():
+            by_kind.setdefault(kind if kind in TEMPLATE_KINDS else "yetenek", []).append(text)
+        return sum(self.request_templates(texts, kind, prio=47) for kind, texts in by_kind.items())
+
     def template_queue(self) -> int:
         """Çevrilmeyi bekleyen yetenek/eşya metni sayısı."""
         with self.cv:
@@ -400,19 +482,27 @@ class Translator(threading.Thread):
     def _glossary_for_templates(self) -> dict[str, str]:
         return {**GAME_TERMS, **self.glossary}
 
-    def _store_template(self, client: LlmClient, text: str, tr: str, kind: str):
-        self.cache.put_template(text, tr, client.model, kind)
+    def _store_template(self, client: LlmClient, text: str, tr: str, kind: str, same: bool = False):
+        self.cache.put_template(text, tr, (client.model or "") + (SAME_MARK if same else ""), kind)
         self.templates_done += 1
         self.on_event({"tur": "kalip", "anahtar": lua_hash(text), "kaynak": text, "metin": tr, "kind": kind})
 
-    def _template_one(self, client: LlmClient, text: str, kind: str) -> bool:
-        msgs = persona.template_messages(text, self._glossary_for_templates(), kind)
+    def _template_one(self, client: LlmClient, text: str, kind: str, strict: bool = False) -> bool:
+        # BÜYÜK HARFLİ başlıklar model için zor: cümle gibi çevrilir, sonra Türkçe kurala göre büyütülür
+        caps = _all_caps(text)
+        src = _sentence_case(text) if caps else text
+        msgs = persona.template_messages(src, self._glossary_for_templates(), kind, strict=strict)
         out = self._llm(client, msgs, max(96, min(1800, int(len(text) * 1.1) + 64)))
         if out is None:
             return False
         tr = _clean_output(out)
+        if caps:
+            tr = _tr_upper(tr)
         if tr and placeholders_ok(text, tr):
-            self._store_template(client, text, tr, kind)
+            same = _same_text(text, tr)
+            if same and not strict:
+                return self._template_one(client, text, kind, strict=True)  # İngilizce bıraktı: açıkça bir kez daha
+            self._store_template(client, text, tr, kind, same=same)
         else:
             # sayı yerleri tutmadı: bu oturumda yeniden denenmez (oyunda İngilizcesi kalır)
             with self.cv:
@@ -423,6 +513,12 @@ class Translator(threading.Thread):
     def _do_templates(self, client: LlmClient, job: dict):
         kind = job["kind"]
         texts = [t for t in job["texts"] if not self.cache.get_template(t)]  # kesilip yeniden gelen iş
+        if not texts:
+            return True
+        for t in [t for t in texts if _all_caps(t)]:  # büyük harfli başlıklar tek tek
+            if not self._template_one(client, t, kind):
+                return False
+        texts = [t for t in texts if not _all_caps(t)]
         if not texts:
             return True
         if len(texts) == 1:
@@ -438,10 +534,10 @@ class Translator(threading.Thread):
                 found[int(m.group(1))] = m.group(2).strip()
         for i, t in enumerate(texts, 1):
             tr = found.get(i, "").strip()
-            if tr and placeholders_ok(t, tr):
+            if tr and placeholders_ok(t, tr) and not _same_text(t, tr):
                 self._store_template(client, t, tr, kind)
-            elif not self._template_one(client, t, kind):  # eksik ya da bozuk satır: tek başına bir kez daha
-                return False
+            elif not self._template_one(client, t, kind, strict=bool(tr) and _same_text(t, tr)):
+                return False  # eksik, bozuk ya da İngilizce kalmış satır: tek başına bir kez daha
         return True
 
     def _do_tip(self, client: LlmClient, job: dict):

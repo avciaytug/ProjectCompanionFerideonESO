@@ -172,6 +172,274 @@ end
 ---------------------------------------------------------------- yetenek ve esya metinleri
 -- Her metin bir "girdi" olur: { role = "ad"|"aciklama"|..., tpl = ceviri kalibi, vals = sayilar }.
 -- Turkcesi kalip uzerinden bulunur (FY.Template), sayilar oyunda yerine konur (FY.Fill).
+-- Ozellik satirlari (tur, zirh, seviye, menzil, maliyet...) { role = "bilgi", parts = { ... } } olur: parcalar
+-- ya hazir Turkce ({ text = }) ya da cevrilecek kisa adlardir ({ label =, tpl =, vals = }).
+
+-- Oyunun sabit adlari -> Turkce. Sabitler oyunda sayidir; degerleri adlarindan bulunur (FY.G). Oyunun yeni
+-- surumunde olmayan sabit atlanir; tabloda olmayan deger Ingilizce adiyla modele cevirtilir.
+local TR_NAMES = {
+    EQUIP_TYPE = {
+        HEAD = "Baş", NECK = "Kolye", CHEST = "Göğüs", SHOULDERS = "Omuz", MAIN_HAND = "Ana el", OFF_HAND = "Yan el",
+        WAIST = "Bel", LEGS = "Bacak", FEET = "Ayak", COSTUME = "Kostüm", RING = "Yüzük", HAND = "Eller",
+        ONE_HAND = "Tek el", TWO_HAND = "İki el", POISON = "Zehir",
+    },
+    ARMORTYPE = { LIGHT = "Hafif zırh", MEDIUM = "Orta zırh", HEAVY = "Ağır zırh" },
+    WEAPONTYPE = {
+        AXE = "Balta", HAMMER = "Gürz", SWORD = "Kılıç", TWO_HANDED_SWORD = "Büyük kılıç",
+        TWO_HANDED_AXE = "Savaş baltası", TWO_HANDED_HAMMER = "Savaş çekici", DAGGER = "Hançer", BOW = "Yay",
+        FIRE_STAFF = "Ateş asası", FROST_STAFF = "Buz asası", LIGHTNING_STAFF = "Şimşek asası",
+        HEALING_STAFF = "İyileştirme asası", SHIELD = "Kalkan", RUNE = "Rün",
+    },
+    ITEM_DISPLAY_QUALITY = {
+        TRASH = "Çöp", NORMAL = "Sıradan", MAGIC = "İyi", ARCANE = "Üstün", ARTIFACT = "Destansı",
+        LEGENDARY = "Efsanevi", MYTHIC_OVERRIDE = "Mitik",
+    },
+    ITEMTYPE = {
+        ADDITIVE = "Katkı maddesi", ARMOR = "Zırh", ARMOR_BOOSTER = "Zırh geliştirme malzemesi",
+        ARMOR_TRAIT = "Zırh özellik taşı", AVA_REPAIR = "Kale onarım kiti",
+        BLACKSMITHING_BOOSTER = "Demircilik geliştirme malzemesi", BLACKSMITHING_MATERIAL = "Demircilik malzemesi",
+        BLACKSMITHING_RAW_MATERIAL = "Ham demircilik malzemesi", CLOTHIER_BOOSTER = "Terzilik geliştirme malzemesi",
+        CLOTHIER_MATERIAL = "Terzilik malzemesi", CLOTHIER_RAW_MATERIAL = "Ham terzilik malzemesi",
+        COLLECTIBLE = "Koleksiyon eşyası", CONSUMABLE_ABILITY = "Kullanılınca yetenek veren eşya",
+        CONTAINER = "Kutu", CONTAINER_CURRENCY = "Para kesesi", CONTAINER_STACKABLE = "Kutu", COSTUME = "Kostüm",
+        CRAFTED_ABILITY = "Grimuar", CRAFTED_ABILITY_SCRIPT = "Yetenek yazısı", CROWN_ITEM = "Taç eşyası",
+        CROWN_REPAIR = "Taç onarım kiti", DISGUISE = "Kılık", DRINK = "İçecek", DYE_STAMP = "Boya damgası",
+        ENCHANTING_RUNE_ASPECT = "Nitelik rünü", ENCHANTING_RUNE_ESSENCE = "Öz rünü",
+        ENCHANTING_RUNE_POTENCY = "Güç rünü", ENCHANTMENT_BOOSTER = "Efsun geliştirme malzemesi", FISH = "Balık",
+        FLAVORING = "Tatlandırıcı", FOOD = "Yiyecek", FURNISHING = "Mobilya", FURNISHING_MATERIAL = "Mobilya malzemesi",
+        GLYPH_ARMOR = "Zırh glifi", GLYPH_JEWELRY = "Takı glifi", GLYPH_WEAPON = "Silah glifi",
+        GROUP_REPAIR = "Grup onarım kiti", INGREDIENT = "Yemek malzemesi",
+        JEWELRYCRAFTING_BOOSTER = "Kuyumculuk geliştirme malzemesi", JEWELRYCRAFTING_MATERIAL = "Kuyumculuk malzemesi",
+        JEWELRYCRAFTING_RAW_BOOSTER = "Ham kuyumculuk geliştirme malzemesi",
+        JEWELRYCRAFTING_RAW_MATERIAL = "Ham kuyumculuk malzemesi", JEWELRY_RAW_TRAIT = "Ham takı özellik taşı",
+        JEWELRY_TRAIT = "Takı özellik taşı", LOCKPICK = "Maymuncuk", LURE = "Yem", MASTER_WRIT = "Usta siparişi",
+        MOUNT = "Binek", POISON = "Zehir", POISON_BASE = "Zehir tabanı", POTION = "İksir", POTION_BASE = "İksir tabanı",
+        RACIAL_STYLE_MOTIF = "Stil kitabı", RAW_MATERIAL = "Ham malzeme", REAGENT = "Simya bitkisi",
+        RECALL_STONE = "Dönüş taşı", RECIPE = "Tarif", SCRIBING_INK = "Yazı mürekkebi", SIEGE = "Kuşatma silahı",
+        SOUL_GEM = "Ruh taşı", SPICE = "Baharat", STYLE_MATERIAL = "Stil malzemesi", TABARD = "Lonca tabardı",
+        TOOL = "Alet", TRASH = "Çöp", TREASURE = "Hazine", TROPHY = "Ganimet", WEAPON = "Silah",
+        WEAPON_BOOSTER = "Silah geliştirme malzemesi", WEAPON_TRAIT = "Silah özellik taşı",
+        WOODWORKING_BOOSTER = "Ağaç işçiliği geliştirme malzemesi", WOODWORKING_MATERIAL = "Ağaç işçiliği malzemesi",
+        WOODWORKING_RAW_MATERIAL = "Ham ağaç işçiliği malzemesi",
+    },
+    COMBAT_MECHANIC_FLAGS = {
+        MAGICKA = "Magicka", STAMINA = "Stamina", HEALTH = "Can", ULTIMATE = "Ultimate", WEREWOLF = "Kurt adam gücü",
+        DAEDRIC = "Daedrik güç", MOUNT_STAMINA = "Binek staminası",
+    },
+}
+
+-- Ozellik (trait) adlari: ITEM_TRAIT_TYPE_<ARMOR|WEAPON|JEWELRY>_<AD>
+local TRAIT_NAMES = {
+    STURDY = "Sağlam", IMPENETRABLE = "Delinmez", REINFORCED = "Takviyeli", WELL_FITTED = "Tam oturan",
+    TRAINING = "Eğitim", INFUSED = "Aşılanmış", PROSPEROUS = "Canlandırıcı", DIVINES = "İlahi",
+    NIRNHONED = "Nirn bilenmiş", ORNATE = "Süslü", INTRICATE = "İnce işlemeli", POWERED = "Güçlü", CHARGED = "Yüklü",
+    PRECISE = "İsabetli", DEFENDING = "Savunmacı", SHARPENED = "Bilenmiş", DECISIVE = "Kararlı", ARCANE = "Gizemli",
+    HEALTHY = "Sağlıklı", ROBUST = "Gürbüz", TRIUNE = "Üçlü", PROTECTIVE = "Koruyucu", SWIFT = "Çevik",
+    HARMONY = "Uyum", BLOODTHIRSTY = "Kana susamış", AGGRESSIVE = "Saldırgan", AUGMENTED = "Güçlendirilmiş",
+    BOLSTERED = "Destekli", FOCUSED = "Odaklı", PROLIFIC = "Verimli", QUICKENED = "Hızlandırılmış",
+    SHATTERING = "Parçalayıcı", SOOTHING = "Yatıştırıcı", VIGOROUS = "Dinç",
+}
+
+-- Yetenek hedefleri (GetAbilityTargetDescription); digerleri modele cevirtilir.
+local TARGETS = {
+    Self = "Kendin", Area = "Alan", Enemy = "Düşman", Enemies = "Düşmanlar", Cone = "Koni", Ground = "Zemin",
+    Ally = "Müttefik", Allies = "Müttefikler", Group = "Grup", Pet = "Evcil yaratık", Line = "Çizgi",
+}
+
+local nameMaps = {}
+
+local function NameMap(prefix)
+    local m = nameMaps[prefix]
+    if m then return m end
+    m = {}
+    if prefix == "ITEM_TRAIT_TYPE" then
+        for _, cat in ipairs({ "ARMOR", "WEAPON", "JEWELRY" }) do
+            for key, tr in pairs(TRAIT_NAMES) do
+                local v = FY.G("ITEM_TRAIT_TYPE_" .. cat .. "_" .. key)
+                if v ~= nil then m[v] = tr end
+            end
+        end
+    else
+        for key, tr in pairs(TR_NAMES[prefix] or {}) do
+            local v = FY.G(prefix .. "_" .. key)
+            if v ~= nil then m[v] = tr end
+        end
+    end
+    nameMaps[prefix] = m
+    return m
+end
+
+local SI_PREFIX = {
+    EQUIP_TYPE = "SI_EQUIPTYPE", ARMORTYPE = "SI_ARMORTYPE", WEAPONTYPE = "SI_WEAPONTYPE", ITEMTYPE = "SI_ITEMTYPE",
+    ITEM_DISPLAY_QUALITY = "SI_ITEMQUALITY", ITEM_TRAIT_TYPE = "SI_ITEMTRAITTYPE",
+    COMBAT_MECHANIC_FLAGS = "SI_COMBATMECHANICFLAGS",
+}
+
+local function White(s)
+    return "|cffffff" .. s .. "|r"
+end
+
+-- 2772 -> "2772", 1.5 -> "1,5"
+local function Num(n)
+    n = tonumber(n) or 0
+    if n == math.floor(n) then return string.format("%d", n) end
+    return (string.format("%.1f", n):gsub("%.", ","))
+end
+
+-- onda bir duyarlik: milisaniye -> saniye, santimetre -> metre
+local function Sec(ms) return Num(math.floor((tonumber(ms) or 0) / 100 + 0.5) / 10) end
+local function Meter(cm) return Num(math.floor((tonumber(cm) or 0) / 10 + 0.5) / 10) end
+
+local function Seconds(ms) return White(Sec(ms)) .. " saniye" end
+local function Meters(cm) return White(Meter(cm)) .. " metre" end
+
+-- Sabitin Turkce adi parcasi; tabloda yoksa oyunun Ingilizce adi cevrilecek parca olur.
+local function NamePart(parts, prefix, value, label)
+    if value == nil or value == FY.G(prefix .. "_NONE") or value == FY.G(prefix .. "_INVALID") then return end
+    local tr = NameMap(prefix)[value]
+    if tr then
+        parts[#parts + 1] = { text = (label or "") .. tr }
+        return
+    end
+    local en = Clean(Api("GetString", SI_PREFIX[prefix], value))
+    local tpl, vals = FY.Template(en)
+    if tpl:find("%a") then parts[#parts + 1] = { label = label, tpl = tpl, vals = vals } end
+end
+
+local function Part(parts, text)
+    parts[#parts + 1] = { text = text }
+end
+
+local function StatLine(list, parts)
+    if #parts > 0 then list[#list + 1] = { role = "bilgi", parts = parts } end
+end
+
+local function Is(value, name)
+    local c = FY.G(name)
+    return value ~= nil and c ~= nil and value == c
+end
+
+-- Esya: tur satiri (Gogus · Agir zirh · Efsanevi) ve sayilar (Zirh 2772 · Seviye 50 · Sampiyon puani 160).
+-- Tur satiri oyunun kendi bilgi kutusundaki gibi kurulur (esoui itemtooltips.lua).
+local function ItemStats(list, link)
+    local itemType = Api("GetItemLinkItemType", link)
+    local equipType = Api("GetItemLinkEquipType", link)
+    local weaponType = Api("GetItemLinkWeaponType", link)
+    local hasWeaponType = weaponType ~= nil and not Is(weaponType, "WEAPONTYPE_NONE")
+    local isWeapon = Is(itemType, "ITEMTYPE_WEAPON")
+    local kind = {}
+    if itemType ~= nil and not Is(itemType, "ITEMTYPE_NONE") and equipType ~= nil
+            and not Is(equipType, "EQUIP_TYPE_INVALID") and (Is(itemType, "ITEMTYPE_ARMOR") or hasWeaponType) then
+        if Is(itemType, "ITEMTYPE_ARMOR") and not hasWeaponType then
+            NamePart(kind, "EQUIP_TYPE", equipType)
+            NamePart(kind, "ARMORTYPE", Api("GetItemLinkArmorType", link))
+        else
+            NamePart(kind, "WEAPONTYPE", weaponType)
+            NamePart(kind, "EQUIP_TYPE", equipType)
+        end
+    else
+        NamePart(kind, "ITEMTYPE", itemType)
+    end
+    NamePart(kind, "ITEM_DISPLAY_QUALITY", Api("GetItemLinkDisplayQuality", link))
+    StatLine(list, kind)
+    local nums = {}
+    local power = tonumber(Api("GetItemLinkWeaponPower", link)) or 0
+    local armor = tonumber(Api("GetItemLinkArmorRating", link, false)) or 0
+    local level = tonumber(Api("GetItemLinkRequiredLevel", link)) or 0
+    local cp = tonumber(Api("GetItemLinkRequiredChampionPoints", link)) or 0
+    if isWeapon and power > 0 then Part(nums, "Hasar " .. White(Num(power))) end
+    if armor > 0 then Part(nums, "Zırh " .. White(Num(armor))) end
+    if level > 0 then Part(nums, "Seviye " .. White(Num(level))) end
+    if cp > 0 then Part(nums, "Şampiyon puanı " .. White(Num(cp))) end
+    StatLine(list, nums)
+end
+
+local MECHANICS = { "MAGICKA", "STAMINA", "HEALTH", "ULTIMATE", "WEREWOLF", "DAEDRIC", "MOUNT_STAMINA" }
+
+local function HasFlag(mask, flag)
+    mask, flag = tonumber(mask), tonumber(flag)
+    if not mask or not flag or flag <= 0 then return false end
+    return math.floor(mask / flag) % 2 == 1
+end
+
+local function MechanicName(flag)
+    local parts = {}
+    NamePart(parts, "COMBAT_MECHANIC_FLAGS", flag)
+    local p = parts[1]
+    if p and p.text then return p.text end
+    return p and FY.Fill(p.tpl, p.vals) or ""
+end
+
+-- Yetenek: kullanim suresi, hedef, menzil, alan, sure, bekleme, maliyet (oyunun kendi bilgi kutusundaki sirayla).
+local function AbilityStats(list, id, rank)
+    local who = "player"
+    local parts = {}
+    local channeled, castMs = Api("GetAbilityCastInfo", id, rank, who)
+    if channeled ~= nil and castMs ~= nil then
+        local label = channeled and "Kanallama süresi: " or "Kullanım süresi: "
+        Part(parts, label .. ((tonumber(castMs) or 0) > 0 and Seconds(castMs) or "Anında"))
+    end
+    local target = Clean(Api("GetAbilityTargetDescription", id, rank, who))
+    if target ~= "" then
+        if TARGETS[target] then
+            Part(parts, "Hedef: " .. TARGETS[target])
+        else
+            local tpl, vals = FY.Template(target)
+            if tpl:find("%a") then parts[#parts + 1] = { label = "Hedef: ", tpl = tpl, vals = vals } end
+        end
+    end
+    local minR, maxR = Api("GetAbilityRange", id, rank, who)
+    minR, maxR = tonumber(minR) or 0, tonumber(maxR) or 0
+    if maxR > 0 then
+        Part(parts, "Menzil: " .. (minR > 0 and (White(Meter(minR)) .. "-") or "") .. Meters(maxR))
+    end
+    local radius = tonumber(Api("GetAbilityRadius", id, rank, who)) or 0
+    if radius > 0 then
+        local angle = tonumber(Api("GetAbilityAngleDistance", id)) or 0
+        if angle > 0 then
+            Part(parts, "Alan: " .. White(Meter(radius)) .. " x " .. Meters(angle * 2))
+        else
+            Part(parts, "Yarıçap: " .. Meters(radius))
+        end
+    end
+    local toggled = Api("IsAbilityDurationToggled", id, who)
+    if toggled then
+        Part(parts, "Süre: Açılıp kapatılır")
+    elseif toggled == false then
+        local d = tonumber(Api("GetAbilityDuration", id, rank, who)) or 0
+        if d > 0 then Part(parts, "Süre: " .. Seconds(d)) end
+    end
+    local cd = tonumber(Api("GetAbilityCooldown", id, who)) or 0
+    if cd > 0 then Part(parts, "Bekleme süresi: " .. Seconds(cd)) end
+    local costId = Api("GetCurrentChainedAbility", id, who)
+    if type(costId) ~= "number" or costId <= 0 then costId = id end
+    local base, flags, perTick = Api("GetAbilityBaseCostInfo", costId, rank, who)
+    if (tonumber(base) or 0) > 0 and flags ~= nil then
+        local freq = perTick and tonumber(Api("GetAbilityFrequencyMS", costId, who)) or 0
+        for _, key in ipairs(MECHANICS) do
+            local flag = FY.G("COMBAT_MECHANIC_FLAGS_" .. key)
+            if HasFlag(flags, flag) then
+                local cost
+                if perTick then
+                    cost = Api("GetAbilityCostPerTick", costId, flag, rank)
+                else
+                    cost = Api("GetAbilityCost", costId, flag, rank, who)
+                end
+                cost = tonumber(cost) or 0
+                if cost > 0 then
+                    local text = "Maliyet: " .. White(Num(cost)) .. " " .. MechanicName(flag)
+                    if perTick and freq > 0 then text = text .. " / " .. Seconds(freq) end
+                    Part(parts, text)
+                end
+            end
+        end
+    end
+    for i = 1, #parts, 3 do -- satir basina en fazla uc bilgi
+        local line = {}
+        for j = i, math.min(i + 2, #parts) do line[#line + 1] = parts[j] end
+        StatLine(list, line)
+    end
+end
 
 local function Entry(list, role, text)
     text = Str(text)
@@ -181,7 +449,7 @@ local function Entry(list, role, text)
     list[#list + 1] = { role = role, tpl = tpl, vals = vals }
 end
 
--- Bir esyanin bilgi kutusundaki metinler: ad, efsun, ozellik, kullanim, set ve bonuslari, hikaye.
+-- Bir esyanin bilgi kutusundaki metinler: ad, tur ve sayilar, efsun, ozellik, kullanim, set ve bonuslari, hikaye.
 function Collect.ItemEntries(link)
     local list = {}
     link = Str(link)
@@ -189,9 +457,14 @@ function Collect.ItemEntries(link)
     local name = Clean(Api("GetItemLinkName", link))
     if name == "" then return list end -- esya baglantisi degil
     Entry(list, "ad", name)
-    local _, _, enchant = Api("GetItemLinkEnchantInfo", link)
+    ItemStats(list, link)
+    local _, enchantHeader, enchant = Api("GetItemLinkEnchantInfo", link)
+    Entry(list, "efsun_ad", Clean(enchantHeader))
     Entry(list, "efsun", enchant)
-    local _, trait = Api("GetItemLinkTraitInfo", link)
+    local traitType, trait = Api("GetItemLinkTraitInfo", link)
+    local traitName = {}
+    NamePart(traitName, "ITEM_TRAIT_TYPE", traitType, "Özellik: ")
+    if #traitName > 0 then list[#list + 1] = { role = "ozellik_ad", parts = traitName } end
     Entry(list, "ozellik", trait)
     local hasUse, _, useText = Api("GetItemLinkOnUseAbilityInfo", link)
     if hasUse then Entry(list, "kullanim", useText) end
@@ -207,13 +480,14 @@ function Collect.ItemEntries(link)
     return list
 end
 
--- Bir yetenegin bilgi kutusundaki metinler: ad, baslik, aciklama, bicim degisiminin yeni etkileri.
+-- Bir yetenegin bilgi kutusundaki metinler: ad, ozellikler, baslik, aciklama, bicim degisiminin yeni etkileri.
 function Collect.AbilityEntries(abilityId, overrideRank)
     local list = {}
     if type(abilityId) ~= "number" or abilityId <= 0 then return list end
     local name = Clean(Api("GetAbilityName", abilityId))
     if name == "" then return list end
     Entry(list, "ad", name)
+    AbilityStats(list, abilityId, overrideRank)
     Entry(list, "baslik", Api("GetAbilityDescriptionHeader", abilityId))
     Entry(list, "aciklama", Api("GetAbilityDescription", abilityId, overrideRank))
     local effects = { Api("GetAbilityNewEffectLines", abilityId) }

@@ -22,6 +22,7 @@ T.TICK_WORK = 12       -- adim basina islenen yetenek/esya
 local GOLD = { 0.93, 0.80, 0.50 }
 local LIGHT = { 0.88, 0.88, 0.88 }
 local DIM = { 0.62, 0.62, 0.70 }
+local STAT = { 0.80, 0.76, 0.62 }
 
 T.asked = {}       -- bu oturumda iletilen kalip anahtarlari
 T.outbox = {}      -- kopru bosken gonderilecek: { k = tur, t = kalip }
@@ -93,15 +94,33 @@ local function Request(kind, tpl, h, hover)
 end
 
 -- Bir girdi listesini Turkceler; eksikleri ister. Donus: { { role, text } ... }, eksik sayisi.
+-- Ozellik satirlarinda (parts) cevirisi henuz gelmemis kisa ad Ingilizcesiyle yazilir.
 function T.Translate(kind, entries, hover)
     local out, missing = {}, 0
     for _, e in ipairs(entries) do
-        local tr, h = T.Lookup(e.tpl)
-        if tr then
-            out[#out + 1] = { role = e.role, text = FY.Fill(tr, e.vals, "ffffff") }
+        if e.parts then
+            local pieces = {}
+            for _, p in ipairs(e.parts) do
+                if p.tpl then
+                    local tr, h = T.Lookup(p.tpl)
+                    if not tr then
+                        missing = missing + 1
+                        Request(kind, p.tpl, h, hover)
+                    end
+                    pieces[#pieces + 1] = (p.label or "") .. FY.Fill(tr or p.tpl, p.vals, "ffffff")
+                elseif p.text then
+                    pieces[#pieces + 1] = p.text
+                end
+            end
+            if #pieces > 0 then out[#out + 1] = { role = e.role, text = table.concat(pieces, "  ·  ") } end
         else
-            missing = missing + 1
-            Request(kind, e.tpl, h, hover)
+            local tr, h = T.Lookup(e.tpl)
+            if tr then
+                out[#out + 1] = { role = e.role, text = FY.Fill(tr, e.vals, "ffffff") }
+            else
+                missing = missing + 1
+                Request(kind, e.tpl, h, hover)
+            end
         end
     end
     return out, missing
@@ -137,8 +156,10 @@ function T.Append(tooltip, kind, entries)
     local divider = FY.G("ZO_Tooltip_AddDivider")
     if type(divider) == "function" then FY.Call(divider, tooltip) end
     for _, l in ipairs(lines) do
-        if l.role == "ad" or l.role == "set" then
+        if l.role == "ad" or l.role == "set" or l.role == "efsun_ad" or l.role == "ozellik_ad" then
             Line(tooltip, l.text, "ZoFontGameBold", GOLD)
+        elseif l.role == "bilgi" then
+            Line(tooltip, l.text, "ZoFontGame", STAT)
         elseif l.role == "hikaye" then
             Line(tooltip, l.text, "ZoFontGameSmall", DIM)
         elseif l.role == "yeni" then
@@ -244,9 +265,18 @@ end
 
 -- Bir esyanin/yetenegin Turkcesi olmayan kaliplarini iletim kuyruguna ekler.
 local function CheckEntries(kind, entries)
+    local function check(tpl)
+        local tr, h = T.Lookup(tpl)
+        if not tr then Request(kind, tpl, h) end
+    end
     for _, e in ipairs(entries) do
-        local tr, h = T.Lookup(e.tpl)
-        if not tr then Request(kind, e.tpl, h) end
+        if e.parts then
+            for _, p in ipairs(e.parts) do
+                if p.tpl then check(p.tpl) end
+            end
+        elseif e.tpl then
+            check(e.tpl)
+        end
     end
 end
 

@@ -300,7 +300,7 @@ async function modelleriYukle() {
   parca.push('<optgroup label="Hazır profiller">');
   (m.profiller || []).forEach((p, i) => parca.push(`<option value="p:${i}">${kacis(p.ad || p.base_url)}</option>`));
   parca.push("</optgroup>");
-  const calisan = (m.modeller || []).filter(x => x.calisiyor && !profUrl.has((x.base_url || "").replace(/\/$/, "")));
+  const calisan = (m.modeller || []).filter(x => x.calisiyor && !x.ide_sunucusu && !profUrl.has((x.base_url || "").replace(/\/$/, "")));
   if (calisan.length) {
     parca.push('<optgroup label="Çalışan FerIDE modelleri">');
     for (const x of calisan) parca.push(`<option value="u:${kacis(x.base_url)}">${kacis(x.ad)} · port ${x.port}</option>`);

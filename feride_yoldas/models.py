@@ -4,6 +4,8 @@ Kurallar:
   * Yalnızca 127.0.0.1'e bağlanan sunucu başlatılır.
   * Yalnızca BİZİM başlattığımız sunucular durdurulur (veri/sunucular.json'daki PID + komut satırı eşleşmesi);
     kullanıcının 8080 sunucusu ya da FerIDE'nin kendi sunucusu asla durdurulmaz.
+  * FerIDE'nin model sunucusuna (FerIDE'nin llama-server'ıyla çalışan, Feride'nin başlatmadığı sunucu) iş
+    gönderilmez: FerIDE'nin önbelleği boşalır ve FerIDE'nin her adımı dakikalarca uzar (bkz. foreign_ports).
 """
 from __future__ import annotations
 
@@ -94,7 +96,19 @@ def parse_cmdline(line: str) -> dict:
     port = _arg(cmd, "--port")
     host = _arg(cmd, "--host") or "127.0.0.1"
     alias = _arg(cmd, "--alias", "-a") or (Path(model).stem if model else "")
-    return {"yol": model, "port": int(port) if port and port.isdigit() else None, "host": host, "alias": alias}
+    return {"yol": model, "port": int(port) if port and port.isdigit() else None, "host": host, "alias": alias,
+            "exe": cmd[0] if cmd else ""}
+
+
+def is_feride_binary(exe: str) -> bool:
+    """Program FerIDE'nin kendi klasöründe mi (~/.feride altında)."""
+    if not exe:
+        return False
+    try:
+        path = os.path.normcase(os.path.abspath(exe))
+    except (OSError, ValueError):
+        return False
+    return path.startswith(os.path.normcase(str(FERIDE_HOME)) + os.sep)
 
 
 _cache: tuple[float, list] = (0.0, [])
@@ -247,6 +261,9 @@ class ServerManager:
         self.path = data_dir / "sunucular.json"
         self.settings = settings
         self.lock = threading.Lock()
+        self._foreign_lock = threading.Lock()
+        self._foreign: tuple[float, set[int] | None] = (0.0, None)
+        self._foreign_busy = False
 
     def _load(self) -> list[dict]:
         try:
@@ -256,6 +273,38 @@ class ServerManager:
 
     def _save(self, items: list[dict]):
         self.path.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def foreign_ports(self, max_age: float = 30.0, servers: list[dict] | None = None) -> set[int]:
+        """FerIDE'nin model sunucularının portları: FerIDE'nin llama-server'ıyla çalışan ama Feride'nin
+        başlatmadığı sunucular. Feride bunlara iş göndermez (FerIDE'nin önbelleği boşalır, işi dakikalarca uzar).
+        Süreç taraması (PowerShell) yavaş olduğundan sonuç saklanır; eskiyince arka planda tazelenir ve
+        beklemeden eski sonuç kullanılır (yalnızca ilk çağrı bekler)."""
+        if servers is not None:
+            return self._foreign_in(servers)
+        with self._foreign_lock:
+            stamp, ports = self._foreign
+            if ports is not None:
+                if time.monotonic() - stamp >= max_age and not self._foreign_busy:
+                    self._foreign_busy = True
+                    threading.Thread(target=self._refresh_foreign, name="feride-ide-tarama", daemon=True).start()
+                return ports
+        return self._refresh_foreign()
+
+    def _refresh_foreign(self) -> set[int]:
+        ports: set[int] = set()
+        try:
+            ports = self._foreign_in(running_servers(0))
+        finally:
+            with self._foreign_lock:
+                self._foreign = (time.monotonic(), ports)
+                self._foreign_busy = False
+        return ports
+
+    def _foreign_in(self, servers: list[dict]) -> set[int]:
+        mine = {(s.get("pid"), os.path.normcase(s.get("yol") or "")) for s in self._load()}
+        return {s["port"] for s in servers
+                if s.get("port") and is_feride_binary(s.get("exe") or "")
+                and (s.get("pid"), os.path.normcase(s.get("yol") or "")) not in mine}
 
     def ours(self) -> list[dict]:
         """Bizim başlattığımız ve hâlâ çalışan sunucular (PID ve model yolu eşleşmeli)."""
@@ -267,13 +316,15 @@ class ServerManager:
         running = running_servers()
         by_path = {os.path.normcase(s["yol"]): s for s in running if s.get("yol")}
         our_pids = {s["pid"] for s in self.ours()}
+        ide = self.foreign_ports(servers=running)
+        running = [dict(s, ide_sunucusu=s.get("port") in ide) for s in running]
         models = []
         for m in installed_models(self.settings.get("modeller.ek_klasorler", []) or []):
             s = by_path.get(os.path.normcase(m["yol"]))
             m = dict(m)
             if s:
                 m.update(calisiyor=True, port=s["port"], base_url=s["base_url"], alias=s["alias"],
-                         bizim=s.get("pid") in our_pids, pid=s.get("pid"))
+                         bizim=s.get("pid") in our_pids, pid=s.get("pid"), ide_sunucusu=s["port"] in ide)
             else:
                 m.update(calisiyor=False)
             models.append(m)
@@ -307,8 +358,10 @@ class ServerManager:
             known = {os.path.normcase(m["yol"]) for m in installed_models(self.settings.get("modeller.ek_klasorler", []) or [])}
             if os.path.normcase(str(path)) not in known:
                 raise ValueError("Bu model FerIDE ya da Feride model klasörlerinde yok.")
-            for s in running_servers(0):
-                if os.path.normcase(s.get("yol") or "") == os.path.normcase(str(path)):
+            running = running_servers(0)
+            foreign = self.foreign_ports(servers=running)  # FerIDE aynı modeli açmışsa onunki kullanılmaz
+            for s in running:
+                if os.path.normcase(s.get("yol") or "") == os.path.normcase(str(path)) and s.get("port") not in foreign:
                     return s
             exe = llama_server_path()
             if not exe:
@@ -338,6 +391,8 @@ class ServerManager:
                 raise RuntimeError("Model sunucusu zamanında hazır olmadı (konsol penceresine bakın).")
             global _cache
             _cache = (0.0, [])
+            with self._foreign_lock:
+                self._foreign = (0.0, self._foreign[1])  # bir sonraki çağrıda arka planda tazelenir
             return {"pid": proc.pid, "yol": str(path), "port": port, "alias": alias, "base_url": base_url}
 
     def stop(self, pid: int) -> bool:

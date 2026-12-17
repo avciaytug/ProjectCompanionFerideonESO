@@ -29,6 +29,10 @@ ROBE = "|H1:item:59384:363:50:26582:370:50:0:0:0:0:0:0:0:0:0:28:0:0:0:0:0|h|h"
 RING = "|H1:item:71203:364:50:0:0:0:0:0:0:0:0:0:0:0:0:22:0:0:0:0:0|h|h"
 POTION = "|H1:item:64710:308:50:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0|h|h"
 NEW_ITEM = "|H1:item:45000:1:1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0|h|h"
+CUIRASS = "|H1:item:147237:370:50:0:0:0:0:0:0:0:0:0:0:0:0:1:0:0:0:10000:0|h|h"
+SWORD = "|H1:item:43529:308:50:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0|h|h"
+AMULET = "|H1:item:43593:30:1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0|h|h"
+SHIELD = "|H1:item:43556:308:50:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0|h|h"
 
 ITEMS = {
     ROBE: {
@@ -192,6 +196,7 @@ class TooltipTests(unittest.TestCase):
             "Woven by the witches of Glenumbra.",
             "({1} items) Adds {2} Spell Critical",
             "Increases Magicka Recovery by {1}%.",
+            "Maximum Magicka Enchantment",
             "Adds {1} Maximum Magicka.",
         ]))
         pending = h.to_py(h.G.FerideYoldasSV.cevrilecek)
@@ -241,6 +246,87 @@ class TooltipTests(unittest.TestCase):
         at.SetAction(at, 4, h.G.HOTBAR_CATEGORY_PRIMARY)
         self.assertEqual(texts(at), [])  # eşya yuvası: yetenek değil
         self.assertIsNone(h.FY.errorCount)
+
+    def test_item_property_lines(self):
+        h = harness(translations={**TR, "Perfected Pearlescent Cuirass": "Kusursuz İnci Göğüslük",
+                                  "Maximum Health Enchantment": "Maksimum Can Efsunu"})
+        G = h.G
+        h.mock["items"][CUIRASS] = h.to_lua({
+            "name": "Perfected Pearlescent Cuirass^n", "itemType": G.ITEMTYPE_ARMOR, "equipType": G.EQUIP_TYPE_CHEST,
+            "armorType": G.ARMORTYPE_HEAVY, "armor": 2772, "level": 50, "cp": 160,
+            "quality": G.ITEM_DISPLAY_QUALITY_LEGENDARY,
+            "trait": [G.ITEM_TRAIT_TYPE_ARMOR_DIVINES, "Increases Mundus Stone effects by |cffffff7.5|r%."],
+            "enchant": ["Maximum Health Enchantment", "Adds |cffffff868|r Maximum Health."]})
+        h.mock["items"][SWORD] = h.to_lua({
+            "name": "Iron Sword^n", "itemType": G.ITEMTYPE_WEAPON, "equipType": G.EQUIP_TYPE_ONE_HAND,
+            "weaponType": G.WEAPONTYPE_SWORD, "power": 1335, "level": 50, "quality": G.ITEM_DISPLAY_QUALITY_ARCANE,
+            "trait": [G.ITEM_TRAIT_TYPE_WEAPON_SHARPENED, "Increases Physical and Spell Penetration by |cffffff1376|r."]})
+        h.mock["items"][SHIELD] = h.to_lua({
+            "name": "Oak Shield^n", "itemType": G.ITEMTYPE_ARMOR, "equipType": G.EQUIP_TYPE_OFF_HAND,
+            "weaponType": G.WEAPONTYPE_SHIELD, "armor": 1720, "level": 50})
+        h.mock["items"][AMULET] = h.to_lua({"name": "Odd Amulet^n", "itemType": G.ITEMTYPE_ARMOR,
+                                         "equipType": G.EQUIP_TYPE_NECK, "trait": [99, ""]})
+        h.mock.strings["SI_ITEMTRAITTYPE99"] = "Mysterious"
+        h.fire("EVENT_ADD_ON_LOADED", "FerideYoldas")
+        tt = G.ItemTooltip
+        tt.SetLink(tt, CUIRASS)
+        self.assertEqual(texts(tt), [
+            "Kusursuz İnci Göğüslük",
+            "Göğüs  ·  Ağır zırh  ·  Efsanevi",
+            "Zırh |cffffff2772|r  ·  Seviye |cffffff50|r  ·  Şampiyon puanı |cffffff160|r",
+            "Maksimum Can Efsunu",
+            "Özellik: İlahi",
+            "(Bazı bölümlerin Türkçesi hazırlanıyor...)",
+        ])
+        self.assertEqual((tt.lines[2].font, tt.lines[4].font), ("ZoFontGame", "ZoFontGameBold"))
+        tt.SetLink(tt, SWORD)
+        self.assertEqual(texts(tt)[:3], ["Kılıç  ·  Tek el  ·  Üstün", "Hasar |cffffff1335|r  ·  Seviye |cffffff50|r",
+                                         "Özellik: Bilenmiş"])
+        tt.SetLink(tt, SHIELD)  # kalkan: zırh türünde ama silah türü kalkan
+        self.assertEqual(texts(tt)[:2], ["Kalkan  ·  Yan el", "Zırh |cffffff1720|r  ·  Seviye |cffffff50|r"])
+        # tabloda olmayan özellik: oyunun İngilizce adı hemen istenir, Türkçesi gelince o yazılır
+        tt.SetLink(tt, AMULET)
+        self.assertEqual(texts(tt), ["Kolye", "Özellik: Mysterious", "(Bazı bölümlerin Türkçesi hazırlanıyor...)"])
+        msgs = h.run_bridge(3000)
+        self.assertIn("Mysterious", requested(msgs, "esya"))
+        self.assertIn("Odd Amulet", requested(msgs, "esya"))
+        G.FerideYoldas_Veri.kalip[lua_hash("Mysterious")] = "Gizemli"
+        tt.SetLink(tt, AMULET)
+        self.assertEqual(texts(tt)[:2], ["Kolye", "Özellik: Gizemli"])
+        self.assertIsNone(h.FY.errorCount, h.FY.lastError)
+
+    def test_skill_property_lines(self):
+        h = harness()
+        G = h.G
+        h.mock.abilities[40001] = h.to_lua({"name": "Puncturing Strikes", "stats": {
+            "cast": 0, "target": "Enemy", "range": 2800, "cost": 2700, "mechanic": G.COMBAT_MECHANIC_FLAGS_MAGICKA}})
+        h.mock.abilities[40002] = h.to_lua({"name": "Biting Jabs", "stats": {
+            "channeled": True, "cast": 1500, "target": "Cone", "minRange": 700, "range": 2800, "radius": 800,
+            "angle": 250, "duration": 10000, "cooldown": 4000, "cost": 300, "perTick": True, "freq": 1000,
+            "mechanic": G.COMBAT_MECHANIC_FLAGS_STAMINA}})
+        h.mock.abilities[40003] = h.to_lua({"name": "Strange Aura", "stats": {
+            "target": "Self and nearby allies", "toggled": True}})
+        h.fire("EVENT_ADD_ON_LOADED", "FerideYoldas")
+        at = G.AbilityTooltip
+        at.SetAbilityId(at, 40001)
+        self.assertEqual(texts(at), [
+            "Delici Darbeler",
+            "Kullanım süresi: Anında  ·  Hedef: Düşman  ·  Menzil: |cffffff28|r metre",
+            "Maliyet: |cffffff2700|r Magicka",
+        ])
+        at.SetAbilityId(at, 40002)
+        self.assertEqual(texts(at), [
+            "Isıran Dürtmeler",
+            "Kanallama süresi: |cffffff1,5|r saniye  ·  Hedef: Koni  ·  Menzil: |cffffff7|r-|cffffff28|r metre",
+            "Alan: |cffffff8|r x |cffffff5|r metre  ·  Süre: |cffffff10|r saniye  ·  Bekleme süresi: |cffffff4|r saniye",
+            "Maliyet: |cffffff300|r Stamina / |cffffff1|r saniye",
+        ])
+        at.SetAbilityId(at, 40003)
+        self.assertEqual(texts(at), ["Hedef: Self and nearby allies  ·  Süre: Açılıp kapatılır",
+                                     "(Bazı bölümlerin Türkçesi hazırlanıyor...)"])
+        msgs = h.run_bridge(3000)
+        self.assertIn("Self and nearby allies", requested(msgs, "yetenek"))
+        self.assertIsNone(h.FY.errorCount, h.FY.lastError)
 
     def test_off_switch_and_status(self):
         h = harness()
@@ -315,7 +401,7 @@ class ScanTests(unittest.TestCase):
         })
         self.assertEqual(set(items), {
             "Woven by the witches of Glenumbra.", "({1} items) Adds {2} Spell Critical",
-            "Increases Magicka Recovery by {1}%.", "Adds {1} Maximum Magicka.",
+            "Increases Magicka Recovery by {1}%.", "Maximum Magicka Enchantment", "Adds {1} Maximum Magicka.",
             "Essence of Health", "Restore {1} Health immediately.\nIncrease Max Health by {2}% for {3} seconds.",
             "Ring of the Wild Hunt", "Hunt or be hunted.",
         })
@@ -458,6 +544,67 @@ class TranslatorTemplateTests(unittest.TestCase):
             path = tr.maybe_write_veri(force=True)
             text = Path(path).read_text(encoding="utf-8")
             self.assertIn('["' + lua_hash("Deals {1} Flame Damage.") + '"] = "{1} Ateş Hasarı verir."', text)
+            cache.db.close()
+
+
+IDENTITY_FIRST = {"Shadow Cloak", "Soul Trap", "Grand Healing", "Mehrunes Dagon"}
+STRICT_ANSWERS = {"Shadow Cloak": "Gölge Pelerini", "Soul Trap": "Ruh Tuzağı", "Grand Healing": "Büyük İyileştirme",
+                  "With a two-handed weapon equipped": "İki elli silah kuşanılmışken"}
+
+
+def _stubborn_reply(body):
+    """Adları ilk denemede (toplu ya da tek) İngilizce bırakan model; açık talimatla çevirir."""
+    user = body["messages"][-1]["content"]
+    if "numaralı" in user:
+        return "\n".join(f"{m.group(1)}) {m.group(2)}" for m in re.finditer(r"(?m)^(\d+)\) (.*)$", user))
+    src = user.split("<<<", 1)[1].rsplit(">>>", 1)[0].strip()
+    if src in IDENTITY_FIRST and "İngilizce bırakma" not in user:
+        return "<<<" + src + ">>>"
+    return "<<<" + STRICT_ANSWERS.get(src, src) + ">>>"
+
+
+class TemplateQualityTests(unittest.TestCase):
+    def test_untranslated_names_caps_headers_and_old_entries(self):
+        from feride_yoldas.config import Settings
+        from feride_yoldas.llm import ServerLocks
+        from feride_yoldas.translate import TranslationCache, Translator
+
+        with tempfile.TemporaryDirectory() as tmp, FakeLLM(_stubborn_reply) as fake:
+            settings = Settings(Path(tmp) / "ayarlar.json")
+            settings.update({"llm": {"profiller": [fake.profile(ad="ceviri")], "sohbet_profili": 0,
+                                     "ceviri_profili": 0, "zaman_asimi": 5}})
+            cache = TranslationCache(Path(tmp) / "c.sqlite")
+            # eski sürümden: İngilizce bırakılmış ad, özel ad olduğu anlaşılmış ad, düzgün çeviri
+            cache.put_template("Grand Healing", "Grand Healing", "eski", "yetenek")
+            cache.put_template("Vivec", "Vivec", "eski|ayni", "yetenek")
+            cache.put_template("Deals {1} Flame Damage.", "{1} Ateş Hasarı verir.", "eski", "yetenek")
+            tr = Translator(settings, cache, ServerLocks(), {})
+            self.assertEqual(tr.retry_untranslated(), 1)  # yalnızca İngilizce bırakılmış ad yeniden sırada
+            self.assertIsNone(cache.get_template("Grand Healing"))
+            self.assertEqual(cache.get_template("Vivec"), "Vivec")
+            caps = "WITH A TWO-HANDED WEAPON EQUIPPED"
+            tr.request_templates(["Shadow Cloak"], "yetenek", prio=1)  # tek başına
+            tr.request_templates(["Soul Trap", caps, "Mehrunes Dagon"], "yetenek", prio=2)  # toplu
+            tr.start()
+            try:
+                deadline = time.time() + 20
+                while tr.template_queue() and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(tr.template_queue(), 0)
+            finally:
+                tr.stop()
+                tr.join(10)
+            self.assertEqual(cache.get_template("Shadow Cloak"), "Gölge Pelerini")
+            self.assertEqual(cache.get_template("Soul Trap"), "Ruh Tuzağı")
+            self.assertEqual(cache.get_template("Grand Healing"), "Büyük İyileştirme")
+            self.assertEqual(cache.get_template(caps), "İKİ ELLİ SİLAH KUŞANILMIŞKEN")  # Türkçe büyük harf
+            self.assertEqual(cache.get_template("Mehrunes Dagon"), "Mehrunes Dagon")  # özel ad: aynen
+            users = [r["messages"][-1]["content"] for r in fake.requests]
+            self.assertFalse(any(caps in u for u in users))  # model başlığı cümle gibi gördü
+            self.assertTrue(any("With a two-handed weapon equipped" in u for u in users))
+            self.assertEqual(sum("İngilizce bırakma" in u for u in users), 4)  # her ad için tek açık deneme
+            self.assertIn("Major Brutality (Büyük Vahşet)", fake.requests[0]["messages"][0]["content"])
+            self.assertEqual(tr.retry_untranslated(), 0)  # özel ad işaretli: yeniden istenmez
             cache.db.close()
 
 

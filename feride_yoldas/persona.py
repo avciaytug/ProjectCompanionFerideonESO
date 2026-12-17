@@ -309,8 +309,8 @@ def batch_translation_messages(texts: list[str], glossary: dict[str, str]) -> li
 TEMPLATE_TRANSLATOR = """Sen Elder Scrolls Online'ın yetenek ve eşya metinlerini Türkçeye çeviren usta bir oyun çevirmenisin.
 Kurallar:
 - {1}, {2} gibi süslü parantezli yer tutucular oyundaki sayılardır. Her birini aynen ve eksiksiz koru; yeni yer tutucu ekleme. Türkçe cümlede yerleri değişebilir.
-- Yetenek, eşya, set ve büyü adlarını Türkçeye çevir; içindeki kişi, yer, lonca ve tanrı adlarını aynen bırak.
-- Major ve Minor ile başlayan etki adlarını (ör. Major Brutality, Minor Sorcery) aynen bırak.
+- Yetenek, eşya, set, büyü ve özellik adlarını mutlaka Türkçeye çevir, İngilizce bırakma (ör. Echoing Vigor: Yankılanan Canlılık); yalnızca içlerindeki kişi, yer, lonca ve tanrı adlarını aynen bırak.
+- Major ve Minor ile başlayan etki adlarını aynen bırak ve hemen ardından parantez içinde Türkçesini yaz (ör. Major Brutality (Büyük Vahşet), Minor Sorcery (Küçük Büyücülük)).
 - Sözlükteki oyun terimlerini kullan. Kısa, açık ve bilgi kutusuna uygun yaz.
 - Yalnızca çeviriyi yaz; açıklama, not ya da tırnak ekleme."""
 
@@ -322,10 +322,13 @@ def _terms(glossary: dict[str, str], text: str, limit: int = 30) -> list[str]:
     return [f"{en} = {tr}" for en, tr in glossary.items() if en.lower() in low][:limit]
 
 
-def template_messages(text: str, glossary: dict[str, str], kind: str = "esya") -> list[dict]:
+def template_messages(text: str, glossary: dict[str, str], kind: str = "esya", strict: bool = False) -> list[dict]:
     terms = _terms(glossary, text)
     user = ("Sözlük: " + "; ".join(terms) + "\n\n") if terms else ""
     user += f"Şu ESO {TEMPLATE_KINDS.get(kind, kind)} metnini Türkçeye çevir:\n<<<\n{text}\n>>>"
+    if strict:  # ilk denemede İngilizce bıraktı
+        user += ("\n\nÖnemli: Bu metni İngilizce bırakma, Türkçe karşılığını yaz. Yalnızca baştan sona bir kişi, "
+                 "yer, lonca ya da tanrı adıysa aynen yaz.")
     return [{"role": "system", "content": TEMPLATE_TRANSLATOR}, {"role": "user", "content": user}]
 
 

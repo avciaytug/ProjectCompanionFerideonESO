@@ -387,6 +387,19 @@ for _, n in ipairs({
 }) do const(n) end
 MORPH_SLOT_BASE, MORPH_SLOT_MORPH_1, MORPH_SLOT_MORPH_2 = 0, 1, 2
 
+-- Esya ve yetenek sabitleri (degerler oyundakinden farkli; eklenti sabitleri adlariyla arar).
+ITEMTYPE_NONE, ITEMTYPE_WEAPON, ITEMTYPE_ARMOR, ITEMTYPE_POTION, ITEMTYPE_FOOD = 0, 1, 2, 7, 4
+EQUIP_TYPE_INVALID, EQUIP_TYPE_HEAD, EQUIP_TYPE_NECK, EQUIP_TYPE_CHEST = 0, 1, 2, 3
+EQUIP_TYPE_ONE_HAND, EQUIP_TYPE_TWO_HAND, EQUIP_TYPE_OFF_HAND, EQUIP_TYPE_RING = 5, 6, 7, 12
+ARMORTYPE_NONE, ARMORTYPE_LIGHT, ARMORTYPE_MEDIUM, ARMORTYPE_HEAVY = 0, 1, 2, 3
+WEAPONTYPE_NONE, WEAPONTYPE_AXE, WEAPONTYPE_SWORD, WEAPONTYPE_FIRE_STAFF, WEAPONTYPE_SHIELD = 0, 1, 3, 12, 14
+ITEM_DISPLAY_QUALITY_TRASH, ITEM_DISPLAY_QUALITY_NORMAL, ITEM_DISPLAY_QUALITY_MAGIC = 0, 1, 2
+ITEM_DISPLAY_QUALITY_ARCANE, ITEM_DISPLAY_QUALITY_ARTIFACT, ITEM_DISPLAY_QUALITY_LEGENDARY = 3, 4, 5
+ITEM_TRAIT_TYPE_NONE, ITEM_TRAIT_TYPE_WEAPON_SHARPENED, ITEM_TRAIT_TYPE_ARMOR_DIVINES = 0, 7, 18
+ITEM_TRAIT_TYPE_JEWELRY_ARCANE = 22
+COMBAT_MECHANIC_FLAGS_MAGICKA, COMBAT_MECHANIC_FLAGS_HEALTH, COMBAT_MECHANIC_FLAGS_STAMINA = 1, 2, 4
+COMBAT_MECHANIC_FLAGS_ULTIMATE = 8
+
 local function skillLine(st, ln)
     local t = MOCK.skillTypes[st]
     local l = t and t[ln]
@@ -447,6 +460,51 @@ function GetAbilityDescription(id, rank)
 end
 function GetAbilityNewEffectLines(id) return unpack(ability(id).effects or {}) end
 
+-- Yetenek ozellikleri (ability.stats): oyundaki imzalarla; birim etiketi metin olmali.
+local function stats(id, who, fn)
+    if who ~= nil and type(who) ~= "string" then error(fn .. ": birim etiketi", 3) end
+    return ability(id).stats
+end
+function GetAbilityCastInfo(id, rank, who)
+    local s = stats(id, who, "GetAbilityCastInfo")
+    if not s then return nil, nil end
+    return s.channeled == true, s.cast
+end
+function GetAbilityTargetDescription(id, rank, who)
+    local s = stats(id, who, "GetAbilityTargetDescription")
+    return s and s.target or nil
+end
+function GetAbilityRange(id, rank, who)
+    local s = stats(id, who, "GetAbilityRange")
+    if not s then return nil, nil end
+    return s.minRange or 0, s.range or 0
+end
+function GetAbilityRadius(id, rank, who) local s = stats(id, who, "GetAbilityRadius") return s and s.radius or 0 end
+function GetAbilityAngleDistance(id) local s = ability(id).stats return s and s.angle or 0 end
+function IsAbilityDurationToggled(id, who)
+    local s = stats(id, who, "IsAbilityDurationToggled")
+    if not s then return nil end
+    return s.toggled == true
+end
+function GetAbilityDuration(id, rank, who) local s = stats(id, who, "GetAbilityDuration") return s and s.duration or 0 end
+function GetAbilityCooldown(id, who) local s = stats(id, who, "GetAbilityCooldown") return s and s.cooldown or 0 end
+function GetCurrentChainedAbility(id, who) return id end
+function GetAbilityBaseCostInfo(id, rank, who)
+    local s = stats(id, who, "GetAbilityBaseCostInfo")
+    if not s or not s.cost then return 0, nil, false end
+    return s.cost, s.mechanic, s.perTick == true
+end
+function GetAbilityCost(id, flag, rank, who)
+    local s = stats(id, who, "GetAbilityCost")
+    if type(flag) ~= "number" then error("GetAbilityCost: mekanik", 2) end
+    return (s and s.mechanic == flag) and s.cost or 0
+end
+function GetAbilityCostPerTick(id, flag, rank)
+    local s = ability(id).stats
+    return (s and s.mechanic == flag) and s.cost or 0
+end
+function GetAbilityFrequencyMS(id, who) local s = stats(id, who, "GetAbilityFrequencyMS") return s and s.freq or 0 end
+
 function GetBagSize(bag) return (MOCK.bags[bag] or {}).size or 0 end
 function GetItemLink(bag, slot, style)
     if style ~= nil and type(style) ~= "number" then error("GetItemLink: link stili", 2) end
@@ -478,6 +536,24 @@ function GetItemLinkOnUseAbilityInfo(link)
     local u = item(link).use
     if not u then return false, "", "", 0, false, 0, 0, false, 0 end
     return true, u[1], u[2], 0, false, 0, 0, false, 0
+end
+-- Bilgi kutusu ozellikleri: tanimlanmayan esyada bos (oyunda da tur/zirh/seviye olmayan esya vardir).
+function GetItemLinkItemType(link) return item(link).itemType or ITEMTYPE_NONE, 0 end
+function GetItemLinkEquipType(link) return item(link).equipType or EQUIP_TYPE_INVALID end
+function GetItemLinkArmorType(link) return item(link).armorType or ARMORTYPE_NONE end
+function GetItemLinkWeaponType(link) return item(link).weaponType or WEAPONTYPE_NONE end
+function GetItemLinkArmorRating(link, considerCondition)
+    if type(considerCondition) ~= "boolean" then error("GetItemLinkArmorRating: considerCondition", 2) end
+    return item(link).armor or 0
+end
+function GetItemLinkWeaponPower(link) return item(link).power or 0 end
+function GetItemLinkRequiredLevel(link) return item(link).level or 0 end
+function GetItemLinkRequiredChampionPoints(link) return item(link).cp or 0 end
+function GetItemLinkDisplayQuality(link) return item(link).quality end
+-- GetString("SI_ITEMTRAITTYPE", 99) -> MOCK.strings["SI_ITEMTRAITTYPE99"]
+function GetString(prefix, id)
+    if type(prefix) ~= "string" then error("GetString: onek", 2) end
+    return MOCK.strings[prefix .. tostring(id or "")] or ""
 end
 function GetLootItemLink(id, style) return MOCK.lootLinks[id] or "" end
 function GetStoreItemLink(i, style) return MOCK.storeLinks[i] or "" end

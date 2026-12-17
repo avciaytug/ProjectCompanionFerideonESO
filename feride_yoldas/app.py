@@ -32,6 +32,22 @@ ACTION_LABELS = {
 }
 
 
+IDE_SERVER_MSG = ("Bu model sunucusu FerIDE'nin; Feride onu kullanmaz (FerIDE'nin işini yavaşlatır). "
+                  "Feride kendi modelini kullanır.")
+
+
+def _local_port(url: str) -> int | None:
+    """127.0.0.1 / localhost adresinin portu (başka adreslerde None)."""
+    from urllib.parse import urlparse
+    try:
+        u = urlparse(url or "")
+        if (u.hostname or "") in ("127.0.0.1", "localhost", "::1"):
+            return u.port
+    except ValueError:
+        pass
+    return None
+
+
 class EventHub:
     """Sunucu-gönderimli olaylar (SSE) için yayın kanalı."""
 
@@ -90,7 +106,9 @@ class FerideApp:
         self.notice: dict | None = None
         self._ensure_lock = threading.Lock()
         self.data = data_dir()
-        self.client_factory = client_factory
+        # FerIDE'nin model sunucusu için istemci hiç üretilmez (sohbet de çeviri de): FerIDE'nin önbelleği
+        # boşalırsa FerIDE'nin her adımı dakikalarca uzar.
+        self.client_factory = self._guarded(client_factory)
         self.journal = Journal(self.data / "gunluk.sqlite")
         self.state = GameState(self.journal)
         self.cache = TranslationCache(self.data / "ceviri.sqlite")
@@ -99,7 +117,7 @@ class FerideApp:
         self.hub = EventHub()
         self.translator = Translator(self.settings, self.cache, self.locks, self.glossary,
                                      on_event=self._on_translation_event, addon_dir_fn=self.addon_dir,
-                                     client_factory=client_factory)
+                                     client_factory=self.client_factory)
         self.bridge_source = bridge_source
         self.bridge: BridgeReader | None = None
         self.servers = models.ServerManager(self.data, self.settings)
@@ -148,14 +166,52 @@ class FerideApp:
         return install.savedvars_file(live) if live else None
 
     # ------------------------------------------------------------ yaşam döngüsü
+    def _guarded(self, factory):
+        def make(profile, *args, **kwargs):
+            if self.is_ide_server((profile or {}).get("base_url") or ""):
+                raise LlmError(IDE_SERVER_MSG, unavailable=True)
+            return factory(profile, *args, **kwargs)
+
+        make.inner = factory
+        return make
+
+    def is_ide_server(self, base_url: str) -> bool:
+        """Adres FerIDE'nin model sunucusu mu (FerIDE'nin llama-server'ı, Feride başlatmadı)."""
+        port = _local_port(base_url)
+        fn = getattr(getattr(self, "servers", None), "foreign_ports", None)
+        if not port or fn is None:
+            return False
+        try:
+            return port in fn()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _avoid_ide_server(self):
+        """Sohbet profili FerIDE'nin sunucusunu gösteriyorsa ve sohbet için ayrı model seçilmemişse sohbet de
+        Feride'nin çeviri modelini kullanır."""
+        if self.settings.get("modeller.otomatik", "") or "":
+            return  # sohbet modeli ayrıca seçilmiş: ensure_models / _autostart_model kendi sunucusunu açar
+        if not self.is_ide_server(self.settings.profile("sohbet").get("base_url") or ""):
+            return
+        if self.is_ide_server(self.settings.profile("ceviri").get("base_url") or ""):
+            return
+        self.settings.update({"llm": {"sohbet_profili": self.settings.get("llm.ceviri_profili", 0)}})
+
     def start(self):
         if self._started:
             return
         self._started = True
+        try:
+            self.translator.retry_untranslated()  # eski sürümün İngilizce bıraktığı adlar yeniden çevrilsin
+        except Exception:  # noqa: BLE001
+            log.exception("çevrilmemiş kalıplar yeniden sıraya konamadı")
         self.translator.start()
         self.watcher.start()
         if self.settings.get("kopru.acik", True):
             self.start_bridge()
+        scan = getattr(self.servers, "foreign_ports", None)
+        if scan is not None:  # FerIDE sunucusu taraması önceden yapılsın: ilk çeviri/sohbet beklemesin
+            threading.Thread(target=scan, name="feride-ide-tarama", daemon=True).start()
         threading.Thread(target=self._health_loop, name="feride-saglik", daemon=True).start()
         threading.Thread(target=self._autostart_model, name="feride-model-oto", daemon=True).start()
         threading.Thread(target=self._game_loop, name="feride-oyun", daemon=True).start()
@@ -291,6 +347,7 @@ class FerideApp:
                     idx = self._ensure_profile(srv)
                     self.settings.update({"llm": {f"{target}_profili": idx}})
                 started.append(m["ad"])
+            self._avoid_ide_server()
             self.check_health()
         if started:
             self.set_notice("Feride hazır: Türkçe çeviri açık.", 6)
@@ -546,12 +603,14 @@ class FerideApp:
                         self.hub.publish({"tur": "sohbet_dusunuyor", "id": chat_id})
 
                 for i, prof in enumerate(profiles):
-                    client = self.client_factory(prof, timeout=float(self.settings.get("llm.zaman_asimi", 900)))
-                    self.translator.chat_base = client.base
-                    tcur = self.translator.current
-                    if tcur is not None and self.settings.profile("ceviri").get("base_url", "").rstrip("/") == client.base:
-                        self.translator.cancel_current.set()
                     try:
+                        # FerIDE'nin sunucusuysa istemci hiç üretilmez (LlmError): sıradaki modele geçilir
+                        client = self.client_factory(prof, timeout=float(self.settings.get("llm.zaman_asimi", 900)))
+                        self.translator.chat_base = client.base
+                        tcur = self.translator.current
+                        if tcur is not None and \
+                                self.settings.profile("ceviri").get("base_url", "").rstrip("/") == client.base:
+                            self.translator.cancel_current.set()
                         with self.locks.get(client.base):
                             for piece in client.stream_chat(messages,
                                                             temperature=float(self.settings.get("llm.sicaklik", 0.6)),
@@ -618,6 +677,8 @@ class FerideApp:
         """Sohbet (ya da çeviri) modelini seçer; model çalışmıyorsa FerIDE'nin llama-server'ıyla başlatır."""
         key = "ceviri_profili" if target == "ceviri" else "sohbet_profili"
         if base_url:
+            if self.is_ide_server(base_url):
+                raise ValueError(IDE_SERVER_MSG)
             prof_idx = None
             for i, p in enumerate(self.settings.get("llm.profiller") or []):
                 if (p.get("base_url") or "").rstrip("/") == base_url.rstrip("/"):

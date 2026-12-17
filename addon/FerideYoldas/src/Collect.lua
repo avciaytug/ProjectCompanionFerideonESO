@@ -546,6 +546,53 @@ function Collect.SkillAbilityIds()
     return ids, lines
 end
 
+-- Sampiyon puani (CP) yildizinin bilgi kutusundaki metinler: ad, aciklama, su anki bonus.
+function Collect.ChampionEntries(championSkillId, pendingPoints)
+    local list = {}
+    if type(championSkillId) ~= "number" or championSkillId <= 0 then return list end
+    local name = Clean(Api("GetChampionSkillName", championSkillId))
+    if name == "" then return list end
+    local points = tonumber(pendingPoints) or 0
+    Entry(list, "ad", name)
+    Entry(list, "aciklama", Api("GetChampionSkillDescription", championSkillId, points))
+    Entry(list, "cp_bonus", Api("GetChampionSkillCurrentBonusText", championSkillId, points))
+    return list
+end
+
+-- Uc disiplindeki tum sampiyon puani yildizlari.
+function Collect.ChampionSkillIds()
+    local ids = {}
+    for d = 1, (tonumber(Api("GetNumChampionDisciplines")) or 0) do
+        for s = 1, (tonumber(Api("GetNumChampionDisciplineSkills", d)) or 0) do
+            local id = Api("GetChampionSkillId", d, s)
+            if type(id) == "number" and id > 0 then ids[#ids + 1] = id end
+        end
+    end
+    return ids
+end
+
+-- Set koleksiyonundaki her setin bir parcasinin baglantisi: set adi ve bonuslari (ve o parcanin adi) bundan
+-- okunur; oyuncunun hic gormedigi setler de onceden cevrilsin diye.
+function Collect.SetPieceLinks(limit)
+    local links = {}
+    local style, trait = FY.G("LINK_STYLE_DEFAULT"), FY.G("ITEM_TRAIT_TYPE_NONE")
+    if style == nil or trait == nil then return links end
+    local id = Api("GetNextItemSetCollectionId", nil)
+    local n = 0
+    while type(id) == "number" and id > 0 and n < (limit or 3000) do
+        n = n + 1
+        if (tonumber(Api("GetNumItemSetCollectionPieces", id)) or 0) > 0 then
+            local pieceId = Api("GetItemSetCollectionPieceInfo", id, 1)
+            if type(pieceId) == "number" and pieceId > 0 then
+                local link = Str(Api("GetItemSetCollectionPieceItemLink", pieceId, style, trait))
+                if link ~= "" then links[#links + 1] = link end
+            end
+        end
+        id = Api("GetNextItemSetCollectionId", id)
+    end
+    return links
+end
+
 -- Bir cantadaki esya baglantilari (yuva numaralari 0'dan baslar).
 function Collect.BagLinks(bag)
     local links = {}

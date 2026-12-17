@@ -78,7 +78,7 @@ class EventHub:
 
 class FerideApp:
     def __init__(self, settings: Settings | None = None, bridge_source=None, client_factory=LlmClient,
-                 clipboard_fn=clipboard.set_text, game_running_fn=None, eso_process_fn=None):
+                 clipboard_fn=clipboard.set_text, game_running_fn=None, eso_process_fn=None, game_focused_fn=None):
         self.settings = settings or Settings()
         self.clipboard_fn = clipboard_fn
         if game_running_fn is None:
@@ -87,16 +87,25 @@ class FerideApp:
         if eso_process_fn is None:
             from . import capture
             eso_process_fn = capture.eso_processes_running
+        if game_focused_fn is None:
+            from . import capture
+            game_focused_fn = capture.eso_in_foreground
         self.game_running_fn = game_running_fn
         self.eso_process_fn = eso_process_fn
+        self.game_focused_fn = game_focused_fn
         self.game_running = False
         self.game_seen = False
-        # "oyunla" kipi (masaüstü kısayolları): oyun, ESO başlatıcısı ya da Feride penceresi açık olduğu sürece
-        # çalışır; hepsi kapandıktan exit_grace sonra Feride kendini kapatır. Hiçbiri hiç görülmezse
-        # (ör. Steam açılırken vazgeçildi) game_wait_limit sonra kapanır.
+        # "oyunla" kipi (masaüstü kısayolları): oyun penceresi açılana dek ESO başlatıcısı (yama, giriş) sürerken
+        # bekler; hiç açılmazsa game_wait_limit, başlatıcı kapanınca exit_grace sonra kapanır. Oyun bir kez
+        # açıldıysa oyun kapanınca kapanır: başlatıcı Feride'yi tutmaz, oyun Feride'siz yeniden açılırsa Feride
+        # ona bağlanmaz. Yalnızca bekleyen toplu çeviri varsa oyun kapalıyken (ekran kartı boşken) bitirmek için
+        # en çok "ceviri.oyun_sonrasi_dk" kalır, görünmeden çalışır.
         self.exit_with_game = False
         self.exit_grace = 90.0
         self.game_wait_limit = 15 * 60.0
+        self.close_settle = 12.0          # oyun kapandıktan sonra kayıt dosyasının (SV) okunması için bekleme
+        self.after_game_at: float | None = None
+        self._eso_gone_after_game = False  # oyun kapandıktan sonra ESO süreçleri bir kez tamamen bitti mi
         self.alive_at: float | None = None
         self.on_exit = None              # ana döngüyü bitiren çağrı (__main__ verir)
         self.exit_reason = ""
@@ -118,6 +127,7 @@ class FerideApp:
         self.translator = Translator(self.settings, self.cache, self.locks, self.glossary,
                                      on_event=self._on_translation_event, addon_dir_fn=self.addon_dir,
                                      client_factory=self.client_factory)
+        self.translator.bulk_gate = self.bulk_allowed
         self.bridge_source = bridge_source
         self.bridge: BridgeReader | None = None
         self.servers = models.ServerManager(self.data, self.settings)
@@ -242,6 +252,13 @@ class FerideApp:
                 running = bool(self.game_running_fn())
             except Exception:  # noqa: BLE001
                 running = False
+            # önce: oyun Feride'siz yeniden açıldıysa onun için model başlatılmasın
+            if self.exit_with_game and self._should_exit(running):
+                if self.exit_reason != "oyun Feride'siz yeniden açıldı":
+                    self.exit_reason = ("oyun kapandı" if self.game_seen else
+                                        ("başlatıcı ya da pencere kapandı" if self.alive_at else "oyun açılmadı"))
+                self.request_exit(self.exit_reason)
+                return
             if running and not self.game_running:
                 closed_at = None
                 self.game_seen = True
@@ -257,33 +274,84 @@ class FerideApp:
                 self.hub.publish({"tur": "oyun_kapandi"})
             self.game_running = running
             wait_min = float(self.settings.get("modeller.kapat_dk", 3) or 0)
-            if closed_at and wait_min > 0 and time.time() - closed_at > wait_min * 60:
+            # "oyunla" kipinde model Feride kapanırken durur (oyun sonrası toplu çeviri modeli kullanır)
+            if closed_at and wait_min > 0 and not self.exit_with_game and time.time() - closed_at > wait_min * 60:
                 closed_at = None
                 self.stop_auto_models()
-            if self.exit_with_game and self._should_exit(running):
-                self.request_exit("oyun kapandı" if self.game_seen else
-                                  ("başlatıcı ya da pencere kapandı" if self.alive_at else "oyun açılmadı"))
-                return
             self._stop.wait(interval)
 
+    def _eso_processes(self) -> bool:
+        try:
+            return bool(self.eso_process_fn())
+        except Exception:  # noqa: BLE001
+            return False
+
     def _should_exit(self, game_running: bool) -> bool:
-        """Oyunla kipi: oyun penceresi, ESO süreçleri (başlatıcı/yükleme) ya da açık bir Feride penceresi
-        (canlı olay bağlantısı) varsa sürer."""
+        """Oyunla kipi: oyun penceresi ya da açık bir Feride penceresi (canlı olay bağlantısı) varsa sürer.
+        Oyun henüz açılmadıysa ESO başlatıcısı da bekletir. Oyun kapandıysa bekleyen toplu çeviri bitene dek
+        (en çok ceviri.oyun_sonrasi_dk) sürer; bu sırada oyun yeniden açılırsa (Feride'siz) hemen kapanır."""
         now = time.time()
         with self.hub.lock:
             window_open = bool(self.hub.subs)
-        alive = game_running or window_open
-        if not alive:
-            try:
-                alive = bool(self.eso_process_fn())
-            except Exception:  # noqa: BLE001
-                alive = False
-        if alive:
+        if window_open:  # Feride penceresi açık: kullanıcı Feride'yi kullanıyor (yeni oyuna da bağlanır)
             self.alive_at = now
+            if game_running:
+                self.after_game_at = None
             return False
-        if self.alive_at is None:
-            return now - self.started_at > self.game_wait_limit
-        return now - self.alive_at > self.exit_grace
+        if self.after_game_at is not None and now - self.after_game_at >= self.close_settle and game_running:
+            # oyun kapandıktan sonra yeniden açıldı ama "ESO + Feride" ile değil (o önce /api/oyunla çağırır)
+            self.exit_reason = "oyun Feride'siz yeniden açıldı"
+            return True
+        if game_running:
+            self.alive_at = now
+            self.after_game_at = None
+            return False
+        if not self.game_seen:
+            if self._eso_processes():
+                self.alive_at = now
+                return False
+            if self.alive_at is None:
+                return now - self.started_at > self.game_wait_limit
+            return now - self.alive_at > self.exit_grace
+        if self.after_game_at is None:
+            self.after_game_at = now
+            self._eso_gone_after_game = False
+        waited = now - self.after_game_at
+        if waited < self.close_settle:
+            return False  # oyun yeni kapandı: kayıt dosyası okunsun, başlatıcı kapansın
+        if not self._eso_processes():
+            self._eso_gone_after_game = True
+        elif self._eso_gone_after_game:
+            # ESO süreçleri bitmişti, yeniden başladı: oyun Feride'siz açılıyor
+            self.exit_reason = "oyun Feride'siz yeniden açıldı"
+            return True
+        health = (self.health or {}).get("ceviri")
+        if isinstance(health, dict) and health.get("ok") is False:
+            return True  # çeviri modeli kapalı: bekleyecek bir iş yok
+        limit = float(self.settings.get("ceviri.oyun_sonrasi_dk", 60) or 0) * 60
+        return not (waited < limit and self.translator.bulk_left() > 0)
+
+    def reattach(self):
+        """Oyunla kipinde (ör. "ESO + Feride" yeniden tıklandı) oyun kapalıyken çalışan Feride yeni oyunu bekler."""
+        now = time.time()
+        self.exit_with_game = True
+        self.game_seen = False
+        self.after_game_at = None
+        self._eso_gone_after_game = False
+        self.exit_reason = ""
+        self.alive_at = now
+        self.started_at = now
+        return {"ok": True}
+
+    def bulk_allowed(self) -> bool:
+        """Toplu çeviri (karakterin tüm yetenek/eşya/set/CP metinleri) oyun önde açıkken bekler: model oyunla aynı
+        ekran kartını ve belleği kullanır, oyunu takar. Oyun kapalı, simge durumunda ya da arkadaysa çalışır."""
+        if not self.settings.get("ceviri.oyunda_bekle", True) or not self.game_running:
+            return True
+        try:
+            return not self.game_focused_fn()
+        except Exception:  # noqa: BLE001
+            return True
 
     @staticmethod
     def _free_local_port(url: str) -> int | None:
@@ -814,6 +882,8 @@ class FerideApp:
             "kopru": self.bridge.stats.as_dict() if self.bridge else {"durum": "kapalı", "canli": False},
             "model": self.health,
             "ceviri": {"kuyruk": self.translator.queue_size(), "calisiyor": self.translator.current is not None,
+                       "toplu_bekliyor": self.translator.bulk_paused, "toplu_kalan": self.translator.bulk_left(),
+                       "oyun_sonrasi": self.after_game_at is not None,
                        "hata": self.translator.last_error, "adet": self.cache.count(),
                        "veri_dosyasi": self.translator.veri_path,
                        "kalip": {"adet": self.cache.count_templates(), "kuyruk": self.translator.template_queue()}},

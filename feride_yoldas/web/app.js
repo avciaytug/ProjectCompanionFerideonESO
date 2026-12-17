@@ -436,9 +436,12 @@ function isaretler() {
   const ka = c.kalip?.adet || {};
   const kalip = `yetenek ${ka.yetenek || 0}, eşya ${ka.esya || 0}`;
   const kk = c.kalip?.kuyruk || 0;
+  // toplu çeviri (tüm yetenek/eşya/set/CP metinleri) oyun öndeyken bekler: oyun takılmasın
+  const bekle = c.toplu_bekliyor ? " Oyun açıkken toplu çeviri bekliyor; oyunu simge durumuna alınca ya da kapatınca sürer." : "";
+  const sonra = c.oyun_sonrasi ? " Oyun kapandı: bekleyen çeviriler bitince Feride kendiliğinden kapanır." : "";
   if (c.hata) isaret($("#i-ceviri"), "kotu", "Çeviri: hata", c.hata);
   else if (c.kuyruk || c.calisiyor) isaret($("#i-ceviri"), "orta", `Çeviri: ${c.kuyruk + (c.calisiyor ? 1 : 0)}`,
-    `Çevrilecek iş sayısı${kk ? ` (${kk} yetenek/eşya metni bekliyor)` : ""}. Hazır: ${kalip}`);
+    `Çevrilecek iş sayısı${kk ? ` (${kk} yetenek/eşya metni bekliyor)` : ""}. Hazır: ${kalip}.${bekle}${sonra}`);
   else isaret($("#i-ceviri"), "iyi", "Çeviri", `${c.adet || 0} çeviri hazır; ${kalip}`);
 }
 

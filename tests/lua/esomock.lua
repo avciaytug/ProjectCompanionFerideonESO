@@ -378,6 +378,10 @@ MOCK.bags = {}
 MOCK.items = {}
 MOCK.actionSlots = {}   -- [slot] = { type=, id= }
 MOCK.lootLinks, MOCK.storeLinks = {}, {}
+-- MOCK.champion = { { id=, name=, skills = { { id=, name=, desc = metin ya da function(puan), bonus = ... } } } }
+-- MOCK.itemSets = { { id=, pieces = { { id=, link= } } } }  (koleksiyon sirasi)
+MOCK.champion = {}
+MOCK.itemSets = {}
 
 for _, n in ipairs({
     "EVENT_INVENTORY_SINGLE_SLOT_UPDATE", "EVENT_SKILL_LINE_ADDED", "EVENT_SKILL_RANK_UPDATE",
@@ -562,6 +566,53 @@ function GetTradingHouseSearchResultItemLink() return "" end
 function GetTradingHouseListingItemLink() return "" end
 function GetAttachedItemLink() return "" end
 function GetQuestRewardItemLink() return "" end
+-- Sampiyon puanlari (CP): disiplin ve yildizlar.
+local function cpSkill(id)
+    for _, d in ipairs(MOCK.champion) do
+        for _, sk in ipairs(d.skills or {}) do if sk.id == id then return sk end end
+    end
+    return {}
+end
+local function cpText(v, points)
+    if type(points) ~= "number" then error("CP: bekleyen puan sayi olmali", 3) end
+    if type(v) == "function" then return v(points) end
+    return v or ""
+end
+function GetNumChampionDisciplines() return #MOCK.champion end
+function GetNumChampionDisciplineSkills(d) return #((MOCK.champion[d] or {}).skills or {}) end
+function GetChampionSkillId(d, s)
+    local sk = ((MOCK.champion[d] or {}).skills or {})[s]
+    if not sk then error("Gecersiz CP yildizi: " .. tostring(d) .. "/" .. tostring(s), 2) end
+    return sk.id
+end
+function GetChampionSkillName(id) return cpSkill(id).name or "" end
+function GetChampionSkillDescription(id, points) return cpText(cpSkill(id).desc, points) end
+function GetChampionSkillCurrentBonusText(id, points) return cpText(cpSkill(id).bonus, points) end
+-- Set koleksiyonu
+function GetNextItemSetCollectionId(last)
+    if last == nil then return MOCK.itemSets[1] and MOCK.itemSets[1].id or nil end
+    for i, set in ipairs(MOCK.itemSets) do
+        if set.id == last then return MOCK.itemSets[i + 1] and MOCK.itemSets[i + 1].id or nil end
+    end
+    return nil
+end
+local function itemSet(id)
+    for _, set in ipairs(MOCK.itemSets) do if set.id == id then return set end end
+    error("Gecersiz set: " .. tostring(id), 3)
+end
+function GetNumItemSetCollectionPieces(id) return #(itemSet(id).pieces or {}) end
+function GetItemSetCollectionPieceInfo(id, index)
+    local piece = (itemSet(id).pieces or {})[index]
+    if not piece then error("Gecersiz set parcasi", 2) end
+    return piece.id, 1
+end
+function GetItemSetCollectionPieceItemLink(pieceId, style, trait, quality)
+    if type(style) ~= "number" or type(trait) ~= "number" then error("GetItemSetCollectionPieceItemLink: stil/ozellik", 2) end
+    for _, set in ipairs(MOCK.itemSets) do
+        for _, piece in ipairs(set.pieces or {}) do if piece.id == pieceId then return piece.link end end
+    end
+    return ""
+end
 function GetSlotType(slot, hotbar) return (MOCK.actionSlots[slot] or {}).type or 0 end
 function GetSlotBoundId(slot, hotbar) return (MOCK.actionSlots[slot] or {}).id or 0 end
 
@@ -571,7 +622,8 @@ local function newTooltip(name)
     local function reset(self) self.lines, self.controls = {}, {} end
     for _, m in ipairs({ "SetLink", "SetBagItem", "SetWornItem", "SetLootItem", "SetStoreItem", "SetBuybackItem",
         "SetTradingHouseItem", "SetTradingHouseListing", "SetAttachedMailItem", "SetQuestReward", "SetActiveSkill",
-        "SetPassiveSkill", "SetAbilityId", "SetSkillLineById", "SetAction" }) do
+        "SetPassiveSkill", "SetAbilityId", "SetSkillLineById", "SetAction", "SetChampionSkill",
+        "SetItemSetCollectionPieceLink" }) do
         tt[m] = function(self, ...) reset(self); self.last = { m, ... } end
     end
     function tt:ClearLines() reset(self) end
@@ -589,6 +641,7 @@ ItemTooltip = newTooltip("ItemTooltip")
 PopupTooltip = newTooltip("PopupTooltip")
 SkillTooltip = newTooltip("SkillTooltip")
 AbilityTooltip = newTooltip("AbilityTooltip")
+ChampionSkillTooltip = newTooltip("ChampionSkillTooltip")
 
 function ZO_Tooltip_AddDivider(tooltip)
     tooltip:AddControl({ divider = true })

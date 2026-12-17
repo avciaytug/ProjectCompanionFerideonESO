@@ -29,6 +29,7 @@ ROBE = "|H1:item:59384:363:50:26582:370:50:0:0:0:0:0:0:0:0:0:28:0:0:0:0:0|h|h"
 RING = "|H1:item:71203:364:50:0:0:0:0:0:0:0:0:0:0:0:0:22:0:0:0:0:0|h|h"
 POTION = "|H1:item:64710:308:50:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0|h|h"
 NEW_ITEM = "|H1:item:45000:1:1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0|h|h"
+SASH = "|H1:item:171436:363:50:0:0:0:0:0:0:0:0:0:0:0:0:1:0:0:0:10000:0|h|h"  # set koleksiyonundan, oyuncuda yok
 CUIRASS = "|H1:item:147237:370:50:0:0:0:0:0:0:0:0:0:0:0:0:1:0:0:0:10000:0|h|h"
 SWORD = "|H1:item:43529:308:50:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0|h|h"
 AMULET = "|H1:item:43593:30:1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0|h|h"
@@ -49,7 +50,21 @@ ITEMS = {
     POTION: {"name": "Essence of Health^p",
              "use": ["Use", "Restore |cffffff7,582|r Health immediately.\nIncrease Max Health by 4.5% for 23.2 seconds."]},
     NEW_ITEM: {"name": "Rusty Dagger^n"},
+    SASH: {"name": "False God's Perfected Sash^n", "set": {"name": "Perfected False God's Devotion^n", "bonuses": [
+        [2, "(2 items) Adds |cffffff1096|r Maximum Magicka"],
+        [5, "(5 items) Reduces the cost of your Ultimate abilities by |cffffff8|r%."],
+    ]}},
 }
+
+# şampiyon puanları: 3 disiplinden 1'i yeter
+CHAMPION = [{"id": 1, "name": "Craft", "skills": [
+    {"id": 76, "name": "Rationer", "desc": "Increases the duration of consumed food and drink by |cffffff30|r minutes.",
+     "bonus": "Current bonus: |cffffff30|r minutes"},
+    {"id": 61, "name": "Gilded Fingers", "desc": "Increases the gold you find by |cffffff10|r%.", "bonus": ""},
+]}]
+ITEM_SETS = [{"id": 501, "pieces": [{"id": 9001, "link": ROBE}]},
+             {"id": 502, "pieces": []},  # parçasız set atlanır
+             {"id": 503, "pieces": [{"id": 9002, "link": SASH}]}]
 
 SKILLS = [[  # tür 1, hatlar
     {"id": 31, "name": "Aedric Spear", "discovered": True, "abilities": [
@@ -84,6 +99,10 @@ TR = {
     "Converts to Magicka.": "Magicka'ya dönüşür.",
     "Adds {1} extra hits.": "{1} ek vuruş ekler.",
     "Increases your Critical Damage by {1}%.": "Kritik Hasarını %{1} artırır.",
+    "Rationer": "Erzakçı",
+    "Increases the duration of consumed food and drink by {1} minutes.":
+        "Yenen yemek ve içeceklerin süresini {1} dakika uzatır.",
+    "Current bonus: {1} minutes": "Şu anki bonus: {1} dakika",
 }
 
 
@@ -97,6 +116,8 @@ def harness(translations=None, sv=None, bags=None, slots=None) -> AddonHarness:
     h.mock.items = lua_items(h, ITEMS)
     h.mock.skillTypes = h.to_lua(SKILLS)
     h.mock.abilities = h.to_lua(ABILITIES)
+    h.mock.champion = h.to_lua(CHAMPION)
+    h.mock.itemSets = h.to_lua(ITEM_SETS)
     G = h.G
     if bags is None:
         bags = {"BAG_WORN": {"size": 3, 1: ROBE}, "BAG_BACKPACK": {"size": 6, 0: POTION},
@@ -247,6 +268,34 @@ class TooltipTests(unittest.TestCase):
         self.assertEqual(texts(at), [])  # eşya yuvası: yetenek değil
         self.assertIsNone(h.FY.errorCount)
 
+    def test_champion_point_tooltip(self):
+        h = harness()
+        h.fire("EVENT_ADD_ON_LOADED", "FerideYoldas")
+        ct = h.G.ChampionSkillTooltip
+        ct.SetChampionSkill(ct, 76, 0, 0, False)
+        self.assertEqual(texts(ct), ["Erzakçı", "Yenen yemek ve içeceklerin süresini |cffffff30|r dakika uzatır.",
+                                     "Şu anki bonus: |cffffff30|r dakika"])
+        self.assertEqual(ct.lines[1].font, "ZoFontGameBold")
+        ct.SetChampionSkill(ct, 61, 3, 10, True)  # çevirisi yok: hemen (öncelikli) istenir
+        self.assertEqual(texts(ct), ["(Türkçesi hazırlanıyor...)"])
+        reqs = tr_messages(h.run_bridge(4000))
+        self.assertEqual(len(reqs), 1)
+        self.assertIs(reqs[0]["h"], True)
+        self.assertEqual(sorted(reqs[0]["yetenek"]), ["Gilded Fingers", "Increases the gold you find by {1}%."])
+        self.assertIsNone(h.FY.errorCount)
+
+    def test_set_collection_tooltip(self):
+        h = harness(translations=dict(TR, **{"False God's Perfected Sash": "Sahte Tanrı'nın Kusursuz Kuşağı",
+                                             "Perfected False God's Devotion": "Kusursuz Sahte Tanrı Bağlılığı"}))
+        h.fire("EVENT_ADD_ON_LOADED", "FerideYoldas")
+        tt = h.G.ItemTooltip
+        tt.SetItemSetCollectionPieceLink(tt, SASH, False)
+        lines = texts(tt)
+        self.assertEqual(lines[:2], ["Sahte Tanrı'nın Kusursuz Kuşağı", "Kusursuz Sahte Tanrı Bağlılığı"])
+        self.assertIn("(|cffffff2|r parça) Maksimum Magicka'yı |cffffff1096|r artırır", lines)
+        self.assertEqual(lines[-1], "(Bazı bölümlerin Türkçesi hazırlanıyor...)")  # 5 parça bonusu henüz yok
+        self.assertIsNone(h.FY.errorCount)
+
     def test_item_property_lines(self):
         h = harness(translations={**TR, "Perfected Pearlescent Cuirass": "Kusursuz İnci Göğüslük",
                                   "Maximum Health Enchantment": "Maksimum Can Efsunu"})
@@ -339,7 +388,7 @@ class TooltipTests(unittest.TestCase):
         tt.SetBagItem(tt, h.G.BAG_WORN, 1)
         self.assertEqual(texts(tt)[0], "Annenin Kederi Cüppesi")
         h.slash("durum")
-        self.assertTrue(any("Yetenek/eşya Türkçesi: 9 hazır" in p for p in h.printed()), h.printed())
+        self.assertTrue(any("Yetenek/eşya Türkçesi: 12 hazır" in p for p in h.printed()), h.printed())
 
     def test_hook_error_never_breaks_game_tooltip(self):
         h = harness()
@@ -381,7 +430,10 @@ class ScanTests(unittest.TestCase):
         sv = {"cevrilecek": {lua_hash("Puncturing Strikes"): {"k": "yetenek", "t": "Puncturing Strikes"},
                              "eski": {"k": "esya", "t": "Old item"}}}
         h = harness(sv=sv)
+        h.mock.champion = h.to_lua([])
+        h.mock.itemSets = h.to_lua([])
         h.fire("EVENT_ADD_ON_LOADED", "FerideYoldas")
+        h.FY.Tooltips.SCAN_OVER_BRIDGE = True  # eski yol: tarama köprüden de gönderir (varsayılan kapalı)
         pending = h.to_py(h.G.FerideYoldasSV.cevrilecek)
         self.assertNotIn(lua_hash("Puncturing Strikes"), pending)  # Türkçesi gelmiş: silindi
         self.assertIn("eski", pending)
@@ -422,6 +474,7 @@ class ScanTests(unittest.TestCase):
     def test_small_chunks_and_dialog_not_delayed(self):
         h = harness(translations={})
         h.fire("EVENT_ADD_ON_LOADED", "FerideYoldas")
+        h.FY.Tooltips.SCAN_OVER_BRIDGE = True
         h.FY.Tooltips.CHUNK_BYTES = 30
         h.fire("EVENT_PLAYER_ACTIVATED", True)
         h.run_bridge(9000)  # tarama 8 sn sonra başladı, parça parça gönderiliyor
@@ -436,6 +489,32 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(h.FY.Tooltips.OutboxLeft(), 0)
         self.assertGreater(len(tr_messages(msgs)), 5)
         self.assertIn("Mother's Sorrow Robe", requested(h.messages, "esya"))
+
+    def test_default_scan_is_quiet_and_covers_champion_points_and_all_sets(self):
+        h = harness(translations={})
+        h.fire("EVENT_ADD_ON_LOADED", "FerideYoldas")
+        self.assertFalse(h.FY.Tooltips.SCAN_OVER_BRIDGE)
+        h.fire("EVENT_PLAYER_ACTIVATED", True)
+        msgs = h.run_bridge(60000)
+        # tarama köprü şeridini meşgul etmez: eksikler oyunun kayıt dosyasıyla (SavedVariables) gider
+        self.assertEqual(tr_messages(msgs), [])
+        self.assertIsNone(h.FY.Tooltips.scan)
+        pending = {v["t"]: v["k"] for v in h.to_py(h.G.FerideYoldasSV.cevrilecek).values()}
+        for text in ("Rationer", "Increases the duration of consumed food and drink by {1} minutes.",
+                     "Current bonus: {1} minutes", "Gilded Fingers", "Increases the gold you find by {1}%.",
+                     "Puncturing Strikes"):
+            self.assertEqual(pending.get(text), "yetenek", text)
+        # oyuncuda olmayan set de (koleksiyondan): parça adı, set adı ve bonuslar
+        for text in ("False God's Perfected Sash", "Perfected False God's Devotion",
+                     "({1} items) Reduces the cost of your Ultimate abilities by {2}%.", "Mother's Sorrow"):
+            self.assertEqual(pending.get(text), "esya", text)
+        self.assertNotIn("", pending)
+        self.assertIsNone(h.FY.errorCount)
+        # bakılan bilgi kutusu yine hemen istenir
+        tt = h.G.ItemTooltip
+        tt.SetLink(tt, NEW_ITEM)
+        reqs = tr_messages(h.run_bridge(4000))
+        self.assertEqual([r["esya"] for r in reqs], [["Rusty Dagger"]])
 
     def test_scan_skipped_when_switched_off(self):
         h = harness(translations={}, sv={"ayarlar": {"bilgiKutusu": False}})
@@ -617,7 +696,8 @@ class AppTemplateTests(unittest.TestCase):
         from feride_yoldas.config import Settings
 
         self.app = FerideApp(Settings(Path(self.tmp) / "ayarlar.json"), bridge_source=lambda: None,
-                             game_running_fn=lambda: False, eso_process_fn=lambda: False)
+                             game_running_fn=lambda: False, eso_process_fn=lambda: False,
+                             game_focused_fn=lambda: False)
         self.calls = []
         self.app.translator.request_templates = lambda texts, kind, prio=45: self.calls.append((list(texts), kind, prio))
 

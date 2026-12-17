@@ -6,8 +6,9 @@ Feride, The Elder Scrolls Online'da (ESO) yanında yürüyen, Türkçe konuşan 
 
 - Aktif görevini, adımlarını, hedeflerini, bulunduğun bölgeyi ve NPC konuşmalarını oyundan **canlı** bilir.
 - NPC konuşmalarını ve seçenekleri oyunun üstünde **Türkçe altyazı** olarak gösterir.
-- **Yetenek ve eşya** bilgi kutularının altına Türkçesini ekler: ad, tür ve özellikler (zırh türü, zırh değeri, seviye; yetenekte kullanım süresi, hedef, menzil, süre, maliyet), açıklama, set bonusları, efsun, özellik ve hikâye metni. Sayılar karakterine göre güncel kalır.
-- Oyun içi panelden ya da ayrı penceresinden onunla **Türkçe sohbet** edersin.
+- **Yetenek, şampiyon puanı (CP) ve eşya** bilgi kutularının altına Türkçesini ekler: ad, tür ve özellikler (zırh türü, zırh değeri, seviye; yetenekte kullanım süresi, hedef, menzil, süre, maliyet), açıklama, set bonusları, efsun, özellik ve hikâye metni. Sayılar karakterine göre güncel kalır. Oyundaki tüm setler (sende olmasa da) önceden çevrilir.
+- Bir kez çevrilen metni yerel veritabanında saklar, **bir daha çevirmez**. Toplu çeviri oyunu takmasın diye oyun önde açıkken bekler.
+- Oyun içinden (`/fsor <soru>` ya da panel) ve ayrı penceresinden onunla **Türkçe sohbet** edersin; görevde takıldığında ne yapacağını sorabilirsin.
 - Yıllardır açık kalmış bir görevde **"nerede kalmıştım?"** diye sorabilirsin. Feride görev günlüğünü ve yerel **UESP bilgi tabanını** eşleştirip hikâyeyi hatırlatır, şu anki adımı ve sıradakini söyler.
 - Tamamen **yerel** çalışır: model kendi bilgisayarındaki llama.cpp sunucusudur; oyun belleğine dokunulmaz, oyuna girdi gönderilmez.
 
@@ -72,7 +73,10 @@ Klasörler:
 - Bellek hesabında Windows'un sayfa dosyasını kendisi büyütebileceği de sayılır (başka büyük bir model açıkken boş bellek az görünür); model açıldıktan sonra da en az 8 GB boş kalmalıdır, bilgisayar sınıra itilmez. Yetmezse Feride bir kez "belleği dolu" der ve oyun sürdükçe dakikada bir sessizce yeniden dener; bellek boşalınca model açılır. O arada çeviri işleri kaybolmaz, sırada bekler (model yüklenirken de).
 - Sohbet modeli kapalıysa (ör. eski bir port) sohbeti çeviri modeli yanıtlar.
 - Altyazı ve sohbet katmanları yalnızca oyun öndeyken görünür; görev çubuğunda yer almazlar.
-- Oyun, başlatıcı ve Feride penceresi kapandıktan 90 sn sonra Feride kendini kapatır; kendi başlattığı modeli de kapatır, GPU belleği boşalır. Oyun hiç açılmazsa 15 dk sonra kapanır.
+- Oyun kapanınca Feride de kapanır; kendi başlattığı modeli de kapatır, GPU belleği boşalır. Bekleyen toplu çeviri (yeni yetenek, set, CP metinleri) varsa önce onu görünmeden bitirir (en çok 60 dk, `ceviri.oyun_sonrasi_dk`); ekran kartı bu sırada boştur.
+- Bu sırada oyunu Steam'den (Feride'siz) yeniden açarsanız Feride hemen kapanır, yeni oyuna bağlanmaz. "ESO + Feride" ile açarsanız yeni oyuna bağlanır. Oyun hiç açılmazsa başlatıcı kapandıktan 90 sn sonra, en geç 15 dk sonra kapanır.
+- Oyunu yormamak için: karakterin ve oyunun tüm yetenek/eşya/set/CP metinlerinin toplu çevirisi oyun önde açıkken bekler; oyun simge durumundayken, başka bir pencere öndeyken ya da oyun kapandıktan sonra sürer. Sürmekte olan toplu iş, oyuna dönünce bir saniye içinde bırakılır ve sıraya geri döner. Konuşma, görev, baktığın bilgi kutusu ve sohbet her zaman hemen çevrilir. Feride'nin başlattığı model sunucusu tek yuvayla, düşük işlemci ve ekran kartı önceliğiyle çalışır. Toplu çevirinin oyun açıkken de sürmesi için: `python -m feride_yoldas ayarla ceviri.oyunda_bekle false`.
+- Bir kez çevrilen metin bir daha çevrilmez. Üç oturumda sayıları koruyan bir çevirisi çıkmayan kalıp bir daha denenmez (oyunda İngilizcesi kalır).
 - Windows açılışında hiçbir şey başlamaz. Eski sürümden kalan açılış kısayolunu kaldırmak için: `python -m feride_yoldas baslangic kapat`.
 
 Kısayollar silindiyse: Ayarlar → Oyunla birlikte başlatma → "Masaüstü kısayollarını oluştur", ya da `python -m feride_yoldas kisayollar`. Oyunu başka bir yoldan açmak için `python -m feride_yoldas ayarla oyun.baslatici "<exe ya da steam:// adresi>"`.
@@ -93,10 +97,10 @@ Kısayollar silindiyse: Ayarlar → Oyunla birlikte başlatma → "Masaüstü k�
 
 **Yetenek ve eşya bilgi kutuları:**
 
-- Bir eşyanın ya da yeteneğin üstüne gelince oyunun kendi bilgi kutusunun altında, ince bir çizginin ardından Türkçesi görünür: altın renkte ad, altında açıklama ve set bonusları, en altta soluk renkte hikâye metni. Eşyalar (çanta, giyilenler, banka, ganimet, dükkân, lonca mağazası, posta, sohbet bağlantıları), yetenek penceresi (aktif yetenekler, biçim değişimleri, pasifler) ve hareket çubuğu desteklenir.
+- Bir eşyanın ya da yeteneğin üstüne gelince oyunun kendi bilgi kutusunun altında, ince bir çizginin ardından Türkçesi görünür: altın renkte ad, altında açıklama ve set bonusları, en altta soluk renkte hikâye metni. Eşyalar (çanta, giyilenler, banka, ganimet, dükkân, lonca mağazası, posta, sohbet bağlantıları, set koleksiyonu), yetenek penceresi (aktif yetenekler, biçim değişimleri, pasifler), hareket çubuğu ve şampiyon puanı (CP) penceresi (yıldızın adı, açıklaması ve şu anki bonusu) desteklenir.
 - Adın altında özellik satırları hemen (model beklemeden) Türkçe yazılır: eşyada "Göğüs · Ağır zırh · Efsanevi", "Zırh 2772 · Seviye 50 · Şampiyon puanı 160", efsun adı ve "Özellik: İlahi"; yetenekte "Kullanım süresi: Anında · Hedef: Alan · Menzil: 28 metre", süre, bekleme süresi ve maliyet. Türkçe adlar eklentideki sabit bir tablodan gelir (oyunun sabitleri adlarıyla aranır); tabloda olmayan yeni bir ad oyunun İngilizcesiyle görünür ve modele çevrilmek üzere hemen istenir.
 - Çevirmen adları da Türkçeye çevirir ("Soul Trap" → "Ruh Tuzağı"); model bir adı İngilizce bırakırsa bir kez daha, açık talimatla çevrilir, yine aynı kalırsa özel ad sayılır. Önceki sürümün İngilizce bıraktığı adlar Feride açılınca yeniden sıraya girer. "Major/Minor" etkilerinin yanına Türkçesi yazılır: "Major Brutality (Büyük Vahşet)". BÜYÜK HARFLİ başlıklar cümle gibi çevrilip Türkçe kurala göre büyütülür.
-- Oyuna girince eklenti karakterin giydiklerini, yeteneklerini, çantasını ve bankasını tarar; Türkçesi olmayan metinleri veri şeridiyle azar azar Feride'ye gönderir (ilk seferde birkaç dakika sürer, şerit bu sırada görünür). Feride bunları yerel modelle arka planda çevirir; görev ve konuşma çevirileri her zaman önce gelir.
+- Oyuna girince eklenti karakterin giydiklerini, yeteneklerini, şampiyon puanlarını, çantasını ve bankasını, ardından koleksiyondaki tüm setleri tarar. Türkçesi olmayan metinleri oyunun kayıt dosyasına (SavedVariables) yazar; veri şeridi bu iş için kullanılmaz. Feride bunları oyun arkadayken ya da oyun kapandıktan sonra yerel modelle çevirir; görev ve konuşma çevirileri her zaman önce gelir.
 - Türkçesi henüz olmayan kısımda "(Türkçesi hazırlanıyor...)" yazar ve o metin hemen öne alınır. Hazır olan çeviriler `/reloadui` ya da sonraki girişte görünür; Feride bunu ekranda kısa bir bildirimle hatırlatır.
 - Masaüstü penceresinde Ayarlar → Çeviri → "Yetenek ve eşya bilgi kutularını çevir" ile kapatılabilir. Oyunda `/feride kutu kapat` bilgi kutusundaki Türkçeyi gizler.
 
@@ -104,7 +108,7 @@ Kısayollar silindiyse: Ayarlar → Oyunla birlikte başlatma → "Masaüstü k�
 
 | Komut | Ne yapar |
 |---|---|
-| `/feride <soru>`, `/fsor <soru>` | Oyundan soru sorar. |
+| `/fsor <soru>`, `/feride <soru>` | Oyundan Feride'ye soru sorar (ör. görevde takıldığınızda: `/fsor bu görevde nereye gitmeliyim?`). Panel Sohbet sekmesinde açılır, yanıt orada görünür. |
 | `/feride kaydet` | Verileri diske yazar, çevirileri yükler (`/reloadui`). |
 | `/feride test`, `/feride durum` | Köprüyü dener, durumunu gösterir. |
 | `/feride kopru gizli\|surekli\|kapat` | Şeridi boşta gizler, sürekli gösterir ya da kapatır. |
@@ -132,10 +136,12 @@ py -3.12 -m pip install -r requirements-dev.txt
 py -3.12 -m unittest discover -s tests -v
 ```
 
-121 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
+139 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
 - Eklenti gerçek Lua 5.1'de (lupa), ESO API'sini taklit eden katı bir ortamda yüklenir. Olmayan bir API ya da tanımsız bir global kullanılırsa test düşer.
 - Şerit piksele çevrilip Python çözücüsüyle uçtan uca okunur: UI ölçekleri, hücre boyları, gürültü ve ölçülen HDR eğrisiyle.
 - Yetenek ve eşya bilgi kutuları: Lua ile Python kalıp kuralının 600+ rastgele metinde aynı sonucu verdiği, bilgi kutusuna sayıları yerine konmuş Türkçe satırların eklendiği, eksiklerin istendiği, tarama sırası ve parça parça gönderim, kanca hatasının oyunun bilgi kutusunu bozmadığı, toplu çeviride yer tutucu denetimi ve yeniden deneme; zırh, silah, kalkan ve takı özellik satırları, yetenek süre/menzil/alan/maliyet satırları, tabloda olmayan adın çeviriye gönderilmesi; İngilizce bırakılan adların yeniden çevrilmesi ve büyük harfli başlıklar.
+- Şampiyon puanı ve set koleksiyonu bilgi kutuları; taramanın şampiyon puanlarını ve oyuncuda olmayan setleri de bulup veri şeridini kullanmadan kayıt dosyasına yazması; `/fsor` ile panelin Sohbet sekmesinde açılması ve sürümde bir kez gösterilen hatırlatma.
+- Oyunu yormayan çeviri: toplu işlerin oyun öndeyken beklemesi, sürmekte olan toplu işin oyun öne gelince bırakılıp sıraya dönmesi, konuşma ve bakılan bilgi kutusunun beklememesi, bozuk çeviri sayacının oturumlar arası saklanması; oyun kapanınca bekleyen çeviriyi bitirip kapanma (süre sınırı, model kapalıysa hemen), oyun Feride'siz yeniden açılınca kapanma ve yeni oyun için model başlatmama, "ESO + Feride" ile yeniden bağlanma.
 - FerIDE koruması: FerIDE'nin sunucusunun süreç bilgisinden tanınması, aynı model FerIDE'de açıksa onunkinin kullanılmaması, sohbetin ve çevirinin o sunucuya hiç istek göndermemesi.
 - Model belleği ve kesintiler: sayfa dosyası payı hesabı, oyun sürerken modelin yeniden denenmesi, model kapalıyken ya da yüklenirken işlerin korunması, sohbetin çeviri modeline düşmesi, baktığın eşyanın çevirisi hazır olunca gelen /reloadui bildirimi.
 - SavedVariables okuyucu, çeviri ve sohbet akışı (sahte yerel sunucuyla), altyazı kuralları, model yöneticisi, UESP ayrıştırıcı ve aşama eşleştirme, kurulum, yerel sunucu güvenliği, masaüstü kısayolları, katman pencerelerinin tıklama geçiren stili ve "oyunla" kipinin kapanma kuralları da test edilir.
@@ -146,16 +152,17 @@ py -3.12 -m unittest discover -s tests -v
 2. **Lua hata penceresi çıkmamalı.** Sol üst köşedeki şerit yalnızca veri giderken kısa anlarda görünür.
 3. Oyunu masaüstündeki "ESO + Feride" kısayoluyla açın. Oyuna girince ekranda kısa bir "Feride hazır" bildirimi çıkmalı. "Feride Yoldaş" kısayoluyla pencereyi açarsanız "Oyun: canlı" (yeşil) işaretini görmelisiniz. Oyunda `/feride test` → pencerede "Köprü testi alındı" çıkmalı.
 4. Bir NPC ile konuşun: ekranın altında Türkçe altyazı belirmeli, NPC'den uzaklaşınca kaybolmalı ve kendiliğinden geri gelmemeli.
-5. `/feride` → Sohbet → "Şimdi ne yapmalıyım?" yazın: yanıt panelin içinde akmalı.
+5. Sohbete `/fsor şimdi ne yapmalıyım?` yazın: panel Sohbet sekmesinde açılmalı, yanıt panelin içinde akmalı.
 6. Çantada bir eşyanın üstüne gelin: bilgi kutusunun altında Türkçesi ya da "(Türkçesi hazırlanıyor...)" görünmeli. Feride "Baktığın eşya ve yeteneklerin Türkçesi hazır" (ya da "Yetenek ve eşya çevirileri hazır") deyince `/reloadui` yapın; Türkçe satırlar gelmeli.
-7. Masaüstünde "Görevlerim: nerede kaldım?" düğmesine basın: görevler bölge bölge, şu anki aşamalarıyla özetlenmeli.
-8. Oyunu kapatın: 90 sn içinde Feride de kapanmalı (`python -m feride_yoldas kapat` "Çalışan Feride yok" demeli).
-9. Sorun olursa Ayarlar → Veri köprüsü önizlemesine ve hata satırına, ya da `veri\feride.log` dosyasına bakın.
+7. Şampiyon puanı penceresinde bir yıldızın üstüne gelin: altında Türkçesi ya da "(Türkçesi hazırlanıyor...)" görünmeli.
+8. Masaüstünde "Görevlerim: nerede kaldım?" düğmesine basın: görevler bölge bölge, şu anki aşamalarıyla özetlenmeli.
+9. Oyunu kapatın: bekleyen toplu çeviri yoksa 15 sn içinde, varsa çeviri bitince Feride de kapanmalı (`python -m feride_yoldas kapat` "Çalışan Feride yok" demeli). Oyunu sonra Steam'den açarsanız Feride açılmamalı.
+10. Sorun olursa Ayarlar → Veri köprüsü önizlemesine ve hata satırına, ya da `veri\feride.log` dosyasına bakın.
 
 ## Bilinen sınırlar
 
 - Panelin Görev/Konuşma sekmelerinde ve yetenek/eşya bilgi kutularında Türkçe `/reloadui` sonrası gelir; canlı Türkçe altyazı katmanındadır. Bu, ESO sandbox'ının sınırıdır.
-- Gamepad arayüzündeki bilgi kutuları, karşılaştırma kutuları ve şampiyon (CP) yetenekleri henüz Türkçeleşmez.
+- Gamepad arayüzündeki bilgi kutuları, karşılaştırma kutuları ve CP yıldız kümelerinin (küme kapısı) bilgi kutusu henüz Türkçeleşmez.
 - Oyun "Pencereli (tam ekran)" ya da pencereli kipte olmalı (katmanlar ve ekran okuma için).
 - ESO fontları `.slug` biçimindedir, eklenti font ekleyemez. Türkçe harfler yedek fontlarla görünür.
 - 27B modelde ~7 token/sn hızla uzun yanıtlar 20–40 sn sürer. Çeviri için daha küçük bir modeli çeviri profiline atayın.

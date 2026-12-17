@@ -98,6 +98,20 @@ def find_instance(port: int, token: str) -> str | None:
         return None
 
 
+def reattach_instance(url: str, token: str) -> bool:
+    """Oyun kapandıktan sonra hâlâ (görünmeden çeviri bitiren) çalışan Feride'ye yeni oyunu beklemesini söyler;
+    yoksa oyun açılınca "Feride'siz açıldı" diye kapanırdı."""
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(url + "api/oyunla", data=b"{}", method="POST",
+                                     headers={"X-Feride-Anahtar": token, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=3) as r:
+            return r.status == 200
+    except OSError:
+        return False
+
+
 def cmd_start(args) -> int:
     from .app import FerideApp
     from .server import FerideServer, load_token, pick_port
@@ -106,6 +120,8 @@ def cmd_start(args) -> int:
     token = load_token(data_dir() / "anahtar.txt")
     preferred = args.port or int(settings.get("arayuz.port", 8777))
     running = find_instance(preferred, token)
+    if running and getattr(args, "oyunla", False):
+        reattach_instance(running, token)  # oyun açılmadan önce: yeni oyuna bağlansın
     if getattr(args, "oyunu_ac", False):
         try:
             print(f"Oyun başlatılıyor: {launch_game(settings)}")

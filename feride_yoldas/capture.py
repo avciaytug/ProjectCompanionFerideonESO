@@ -133,12 +133,29 @@ def client_rect(hwnd) -> tuple[int, int, int, int] | None:
     return pt.x, pt.y, rc.right - rc.left, rc.bottom - rc.top
 
 
+GA_ROOTOWNER = 3
+
+
 def is_minimized(hwnd) -> bool:
     return bool(user32.IsIconic(hwnd))
 
 
 def is_foreground(hwnd) -> bool:
     return user32.GetForegroundWindow() == hwnd
+
+
+def eso_in_foreground() -> bool:
+    """Oyun penceresi önde mi (oyuncu oynuyor). Simge durumunda ya da başka pencere öndeyse False.
+    Yalnızca pencere tutamaçlarına bakılır; oyunun belleğine dokunulmaz."""
+    if not IS_WINDOWS:
+        return False
+    hwnd = find_eso_window()
+    if not hwnd or is_minimized(hwnd):
+        return False
+    fg = user32.GetForegroundWindow()
+    if not fg:
+        return False
+    return fg == hwnd or user32.GetAncestor(fg, GA_ROOTOWNER) == hwnd
 
 
 def region_unobstructed(hwnd, x: int, y: int, w: int, h: int) -> bool:

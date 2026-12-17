@@ -27,6 +27,7 @@ FY.defaults = {
     panelAcik = false,
     panelSekme = "gorev",
     bilgiKutusu = true, -- esya ve yetenek bilgi kutularinda Turkce
+    sohbetIpucu = "",   -- "/fsor" hatirlatmasinin gosterildigi surum (her surumde bir kez)
 }
 
 FY.stateVersion = 0
@@ -252,6 +253,9 @@ function FY.Ask(text, quiet)
     return ok
 end
 
+FY.CHAT_HINT = "Görevde takılırsan sohbete /fsor ve sorunu yaz (örnek: /fsor bu görevde nereye gitmeliyim?). " ..
+    "Yanıt Feride panelinin Sohbet sekmesinde görünür."
+
 function FY.SaveNow()
     FY.Print("Veriler kaydediliyor; arayüz yeniden yüklenecek...")
     FY.Later(300, function() FY.Api("ReloadUI", "ingame") end)
@@ -277,6 +281,10 @@ local function RegisterEvents()
     On("EVENT_PLAYER_ACTIVATED", function()
         FY.FullSync()
         if FY.settings.panelAcik then Panel.Show(FY.settings.panelSekme) end
+        if FY.settings.sohbetIpucu ~= FY.version then -- her surumde bir kez: oyun icinden soru sorma yolu
+            FY.settings.sohbetIpucu = FY.version
+            FY.Later(12000, function() FY.Print(FY.CHAT_HINT) end)
+        end
         -- oturumda bir kez: karakterin yetenek ve esyalarinin Turkcesi olmayanlari (yukleme bitince)
         if not Tooltips.scanned and not Tooltips.scan then Tooltips.QueueScan(8000) end
     end)
@@ -377,9 +385,22 @@ local function Trim(s)
     return (FY.Str(s):gsub("^[ \t\r\n]+", ""):gsub("[ \t\r\n]+$", ""))
 end
 
+-- Sohbet satirindan (/fsor, /feride <soru>) sorulan soru: yanit panelin Sohbet sekmesinde gorunsun diye
+-- panel o sekmede acilir (masaustu uygulamasi yaniti panelin ustune yazar).
+function FY.AskFromChat(text)
+    text = Trim(text)
+    if text == "" then return false end
+    local ok = FY.Ask(text)
+    if ok and Panel then
+        FY.Call(Panel.AddChat, "sen", text)
+        FY.Call(Panel.Show, "sohbet")
+    end
+    return ok
+end
+
 local HELP = {
     "/feride  — Türkçe paneli aç/kapat",
-    "/feride <soru>  — Feride'ye soru gönder (cevap masaüstü penceresinde)",
+    "/fsor <soru>  ya da  /feride <soru>  — Feride'ye görev hakkında soru sor (yanıt panelin Sohbet sekmesinde)",
     "/feride kaydet  — verileri diske yaz (/reloadui)",
     "/feride kopru ac|kapat  — veri şeridini aç/kapat",
     "/feride kopru gizli|surekli  — şerit boşta gizlensin mi (varsayılan: gizli)",
@@ -506,7 +527,7 @@ function FY.SlashCommand(args)
         FY.FullSync()
         FY.Print("Tüm durum yeniden gönderiliyor.")
     else
-        FY.Ask(args)
+        FY.AskFromChat(args)
     end
 end
 
@@ -548,7 +569,8 @@ local function OnAddOnLoaded(_, addonName)
             if not ok then FY.Print("Komut hatası: " .. tostring(err)) end
         end
         slash["/fsor"] = function(args)
-            if Trim(args) ~= "" then FY.Ask(Trim(args)) end
+            local ok, err = pcall(FY.AskFromChat, args)
+            if not ok then FY.Print("Komut hatası: " .. tostring(err)) end
         end
     end
 

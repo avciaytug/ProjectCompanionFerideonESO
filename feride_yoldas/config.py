@@ -35,8 +35,10 @@ DEFAULTS: dict = {
     "eso": {"live_klasoru": ""},
     "kopru": {"acik": True, "yakalama_hz": 12, "yontem": "otomatik"},
     # yetenek_esya: oyundaki yetenek ve eşya bilgi kutularının Türkçesi (kalıp çevirisi)
+    # oyunda_bekle: toplu çeviri (tüm yetenek/eşya/set/CP metinleri) oyun önde açıkken bekler (oyun takılmasın)
+    # oyun_sonrasi_dk: "oyunla" kipinde oyun kapanınca bekleyen toplu çeviri en çok bu kadar dakika sürer
     "ceviri": {"otomatik_konusma": True, "otomatik_gorev": True, "oyuna_yaz": True, "kitaplar": False,
-               "ipucu": True, "yetenek_esya": True},
+               "ipucu": True, "yetenek_esya": True, "oyunda_bekle": True, "oyun_sonrasi_dk": 60},
     "ses": {"acik": False, "motor": "ahenk", "hiz": 1.0, "otomatik_oku": False, "oyundan_soru_oku": True,
             "python": "", "ahenk_klasoru": "", "piper_model": ""},
     "arayuz": {"port": 8777, "tarayici": "edge"},

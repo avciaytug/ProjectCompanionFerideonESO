@@ -229,6 +229,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/kapat":
                 threading.Timer(0.3, app.request_exit, args=("elle",)).start()  # önce yanıt gitsin
                 return self._json({"ok": True})
+            if path == "/api/oyunla":
+                return self._json(app.reattach())
             if path == "/api/modeller/hazirla":
                 threading.Thread(target=app.ensure_models, args=("elle",), daemon=True).start()
                 return self._json({"ok": True})

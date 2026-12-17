@@ -77,8 +77,9 @@ class GameReadinessTests(unittest.TestCase):
                          "llm": {"ceviri_profili": 1, "profiller": profiles}})
         self.running = False
         self.launcher = False  # ESO başlatıcısı / oyun süreci (pencere henüz yok)
+        self.focused = False   # oyun penceresi önde mi
         self.app = FerideApp(settings, client_factory=FakeClient, game_running_fn=lambda: self.running,
-                             eso_process_fn=lambda: self.launcher)
+                             eso_process_fn=lambda: self.launcher, game_focused_fn=lambda: self.focused)
         self.fake = FakeServers()
         self.app.servers = self.fake
         self.exits: list[str] = []
@@ -115,7 +116,10 @@ class GameReadinessTests(unittest.TestCase):
         self.app.exit_with_game = True
         self.app.exit_grace = grace
         self.app.game_wait_limit = wait_limit
+        self.app.close_settle = 0.05
         self.app.on_exit = lambda: self.exits.append(self.app.exit_reason)
+        self.bulk = 0  # oyun sonrası bitirilecek toplu çeviri
+        self.app.translator.bulk_left = lambda: self.bulk
 
     def _run_loop(self):
         threading.Thread(target=self.app._game_loop, kwargs={"interval": 0.02}, daemon=True).start()
@@ -134,6 +138,106 @@ class GameReadinessTests(unittest.TestCase):
         self.assertEqual(self.exits, ["oyun kapandı"])
         self.assertEqual(self.fake.stopped, [4242])  # GPU belleği boşalır
         self.assertEqual(self.app.auto_started, [])
+
+    def _play_and_close(self):
+        self.running = True
+        self.assertTrue(wait_for(lambda: self.app.game_seen))
+        time.sleep(0.1)
+        self.running = False
+
+    def test_after_game_finishes_bulk_translation_then_exits(self):
+        self.app.settings.update({"modeller": {"kapat_dk": 0}})
+        self._game_mode()
+        self.bulk = 3
+        self._run_loop()
+        self.running = True
+        self.assertTrue(wait_for(lambda: self.app.auto_started == [4242]))
+        self.running = False
+        time.sleep(0.5)
+        self.assertEqual(self.exits, [])  # bekleyen toplu çeviri var: oyun kapalıyken (ekran kartı boşken) biter
+        self.assertIsNotNone(self.app.after_game_at)
+        self.assertEqual(self.fake.stopped, [])  # model çeviri için açık kalır
+        self.bulk = 0
+        self.assertTrue(wait_for(lambda: self.exits))
+        self.assertEqual(self.exits, ["oyun kapandı"])
+        self.assertEqual(self.fake.stopped, [4242])
+
+    def test_after_game_translation_has_a_time_limit(self):
+        self.app.settings.update({"ceviri": {"oyun_sonrasi_dk": 0.005}})  # 0,3 sn
+        self._game_mode()
+        self.bulk = 50
+        self._run_loop()
+        self._play_and_close()
+        self.assertTrue(wait_for(lambda: self.exits))
+        self.assertEqual(self.exits, ["oyun kapandı"])
+
+    def test_after_game_ends_at_once_if_translation_model_is_down(self):
+        self._game_mode()
+        self.bulk = 50
+        self._run_loop()
+        self._play_and_close()
+        time.sleep(0.3)
+        self.assertEqual(self.exits, [])
+        self.app.health = {"ceviri": {"ok": False}}
+        self.assertTrue(wait_for(lambda: self.exits))
+
+    def test_game_reopened_without_feride_closes_feride(self):
+        self._game_mode()
+        self.bulk = 50
+        self._run_loop()
+        self._play_and_close()
+        self.launcher = True  # oyun kapanırken ESO süreçleri bir süre daha açık kalabilir
+        time.sleep(0.4)
+        self.assertEqual(self.exits, [])
+        self.launcher = False  # hepsi bitti; bekleyen çeviri sürüyor
+        time.sleep(0.2)
+        self.assertEqual(self.exits, [])
+        self.launcher = True  # oyun Steam'den (Feride'siz) yeniden açılıyor
+        self.assertTrue(wait_for(lambda: self.exits))
+        self.assertEqual(self.exits, ["oyun Feride'siz yeniden açıldı"])
+
+    def test_new_game_window_does_not_pull_feride_back(self):
+        self._game_mode()
+        self.bulk = 50
+        self._run_loop()
+        self._play_and_close()
+        time.sleep(0.3)
+        started = len(self.fake.started)
+        self.running = True  # yeni oyun penceresi
+        self.assertTrue(wait_for(lambda: self.exits))
+        self.assertEqual(self.exits, ["oyun Feride'siz yeniden açıldı"])
+        time.sleep(0.1)
+        self.assertEqual(len(self.fake.started), started)  # yeni oyun için model başlatılmadı
+
+    def test_reattach_follows_the_next_game(self):
+        self._game_mode()
+        self.bulk = 50
+        self._run_loop()
+        self._play_and_close()
+        time.sleep(0.3)
+        self.app.reattach()  # "ESO + Feride" yeniden tıklandı (Feride hâlâ çeviri bitiriyordu)
+        self.launcher = True
+        time.sleep(0.3)
+        self.running = True
+        time.sleep(0.3)
+        self.assertEqual(self.exits, [])
+        self.assertTrue(self.app.game_seen)
+        self.running = self.launcher = False
+        self.bulk = 0
+        self.assertTrue(wait_for(lambda: self.exits))
+        self.assertEqual(self.exits, ["oyun kapandı"])
+
+    def test_bulk_translation_waits_only_while_game_is_in_front(self):
+        self.assertTrue(self.app.bulk_allowed())  # oyun kapalı
+        self.app.game_running = True
+        self.focused = True
+        self.assertFalse(self.app.bulk_allowed())  # oyun önde: model oyunu takmasın
+        self.focused = False
+        self.assertTrue(self.app.bulk_allowed())  # simge durumunda ya da başka pencere önde
+        self.focused = True
+        self.app.settings.update({"ceviri": {"oyunda_bekle": False}})
+        self.assertTrue(self.app.bulk_allowed())
+        self.assertIs(self.app.translator.bulk_gate.__func__, type(self.app).bulk_allowed)
 
     def test_game_mode_waits_while_launcher_runs(self):
         self._game_mode(grace=0.2, wait_limit=0.1)
@@ -193,7 +297,7 @@ class StopEndpointTests(unittest.TestCase):
             settings = Settings()
             settings.update({"kopru": {"acik": False}})
             app = FerideApp(settings, client_factory=FakeClient, game_running_fn=lambda: False,
-                            eso_process_fn=lambda: False)
+                            eso_process_fn=lambda: False, game_focused_fn=lambda: False)
             exits = []
             app.on_exit = lambda: exits.append(app.exit_reason)
             token = "dogru-anahtar-1234567890"
@@ -216,6 +320,16 @@ class StopEndpointTests(unittest.TestCase):
                 self.assertEqual(post(token), 200)
                 self.assertTrue(wait_for(lambda: exits))
                 self.assertEqual(exits, ["elle"])
+                # "ESO + Feride" yeniden tıklanınca çalışan Feride yeni oyunu bekler
+                from feride_yoldas.__main__ import reattach_instance
+
+                app.game_seen, app.after_game_at = True, time.time()
+                self.assertFalse(reattach_instance(f"http://127.0.0.1:{server.port}/", "yanlis-anahtar-123456789"))
+                self.assertTrue(app.game_seen)
+                self.assertTrue(reattach_instance(f"http://127.0.0.1:{server.port}/", token))
+                self.assertFalse(app.game_seen)
+                self.assertIsNone(app.after_game_at)
+                self.assertTrue(app.exit_with_game)
             finally:
                 server.shutdown()
                 server.server_close()

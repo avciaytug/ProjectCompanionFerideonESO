@@ -88,7 +88,9 @@ class AppIntegrationTests(unittest.TestCase):
                          "kopru": {"yakalama_hz": 60}, "oyun": {"panoya": True}, "katman": {"acik": False}})
         cls.feeder = FrameFeeder()
         cls.clips = []  # gerçek panoya dokunma
-        cls.app = FerideApp(settings, bridge_source=cls.feeder, clipboard_fn=lambda t: cls.clips.append(t) or True)
+        # game_focused_fn: bu bilgisayarda oyun önde açık olsa da toplu çeviri (ipucu) beklemesin
+        cls.app = FerideApp(settings, bridge_source=cls.feeder, clipboard_fn=lambda t: cls.clips.append(t) or True,
+                            game_focused_fn=lambda: False)
         cls.server = FerideServer(cls.app, 0)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.app.start()

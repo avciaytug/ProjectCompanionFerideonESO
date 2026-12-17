@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import logging
 import os
 import re
 import shlex
@@ -111,6 +112,40 @@ def is_feride_binary(exe: str) -> bool:
     return path.startswith(os.path.normcase(str(FERIDE_HOME)) + os.sep)
 
 
+# Feride'nin başlattığı model sunucusu oyunla aynı ekran kartını ve belleği paylaşır: tek yuva (sohbet ve çeviri
+# zaten sırayla gider), düşük işlemci önceliği, beklerken işlemciyi döndürmez (--poll 0), az iş parçacığı,
+# komut istemi küçük parçalarla işlenir (-ub 256: oyunun karelerine daha sık sıra gelir).
+GAME_FRIENDLY_ARGS = ["-np", "1", "--prio", "-1", "--poll", "0", "-t", "4", "-ub", "256"]
+
+
+def lower_gpu_priority(pid: int) -> bool:
+    """Sürecin ekran kartı zamanlama önceliğini "normalin altı" yapar (Windows D3DKMT arayüzü): oyun aynı ekran
+    kartını kullanırken onun işleri önce sıraya girer. Desteklenmezse sessizce False döner."""
+    if sys.platform != "win32" or not pid:
+        return False
+    import ctypes
+    from ctypes import wintypes as W
+
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        fn = ctypes.WinDLL("gdi32").D3DKMTSetProcessSchedulingPriorityClass
+    except (OSError, AttributeError):
+        return False
+    k32.OpenProcess.restype = W.HANDLE
+    k32.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
+    k32.CloseHandle.argtypes = [W.HANDLE]
+    fn.restype = ctypes.c_long
+    fn.argtypes = [W.HANDLE, ctypes.c_int]
+    handle = k32.OpenProcess(0x0200 | 0x0400, False, int(pid))  # PROCESS_SET_INFORMATION | QUERY_INFORMATION
+    if not handle:
+        return False
+    try:
+        return fn(handle, 1) == 0  # D3DKMT_SCHEDULINGPRIORITYCLASS_BELOW_NORMAL
+    finally:
+        k32.CloseHandle(handle)
+
+
+log = logging.getLogger("feride")
 _cache: tuple[float, list] = (0.0, [])
 
 
@@ -374,7 +409,7 @@ class ServerManager:
             alias = path.stem
             ctx = int(self.settings.get("modeller.baglam", 16384) or 16384)
             cmd = [str(exe), "-m", str(path), "--host", "127.0.0.1", "--port", str(port), "-ngl", "99",
-                   "--ctx-size", str(ctx), "-fa", "on", "--jinja", "--alias", alias]
+                   "--ctx-size", str(ctx), "-fa", "on", "--jinja", "--alias", alias] + GAME_FRIENDLY_ARGS
             si = None
             flags = 0
             if sys.platform == "win32":
@@ -383,6 +418,8 @@ class ServerManager:
                 si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
                 si.wShowWindow = 7  # SW_SHOWMINNOACTIVE: simge durumunda, odak çalmadan
             proc = subprocess.Popen(cmd, creationflags=flags, startupinfo=si, stdin=subprocess.DEVNULL)
+            if not lower_gpu_priority(proc.pid):
+                log.info("model sunucusunun ekran kartı önceliği düşürülemedi (pid %s)", proc.pid)
             items = [s for s in self._load() if s.get("pid") != proc.pid]
             items.append({"pid": proc.pid, "yol": str(path), "port": port, "alias": alias, "zaman": time.time()})
             self._save(items)

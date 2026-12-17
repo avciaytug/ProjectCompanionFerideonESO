@@ -134,6 +134,7 @@ class AppCase(unittest.TestCase):
 
         settings = Settings(Path(self.tmp) / "ayarlar.json")
         settings.update({"kopru": {"acik": False}, "katman": {"acik": False}, **kw.pop("settings", {})})
+        kw.setdefault("game_focused_fn", lambda: False)  # bu bilgisayarda oyun açık olsa da
         self.app = FerideApp(settings, bridge_source=lambda: None, **kw)
         # bu bilgisayardaki gerçek llama-server süreçleri testleri etkilemesin (FerIDE koruması ayrıca sınanır)
         self.app.servers.foreign_ports = lambda *a, **k: set()

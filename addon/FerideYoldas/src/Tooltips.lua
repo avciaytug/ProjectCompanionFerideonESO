@@ -14,7 +14,10 @@ local Collect, Bridge = FY.Collect, FY.Bridge
 local T = {}
 FY.Tooltips = T
 
-T.MAX_PENDING = 4000   -- SavedVariables'ta bekleyen kalip siniri
+T.MAX_PENDING = 15000  -- SavedVariables'ta bekleyen kalip siniri (tum setler ve CP dahil)
+-- Taramanin buldugu eksikler yalnizca SavedVariables ile iletilir (oyun /reloadui ya da cikista yazar): kopru
+-- seridi bos kalir, uygulama da oyun one acikken toplu ceviri yapmaz (oyun takilmasin). true: kopruden de gonder.
+T.SCAN_OVER_BRIDGE = false
 T.CHUNK_BYTES = 1100   -- toplu gonderimde mesaj basina en fazla kalip metni (yaklasik 3 cerceve)
 T.TICK_MS = 40         -- tarama adimlari arasi bekleme
 T.TICK_WORK = 12       -- adim basina islenen yetenek/esya
@@ -88,7 +91,7 @@ local function Request(kind, tpl, h, hover)
     end
     if hover then
         hover[#hover + 1] = { k = kind, t = tpl }
-    else
+    elseif T.SCAN_OVER_BRIDGE then
         T.outbox[#T.outbox + 1] = { k = kind, t = tpl }
     end
 end
@@ -158,7 +161,7 @@ function T.Append(tooltip, kind, entries)
     for _, l in ipairs(lines) do
         if l.role == "ad" or l.role == "set" or l.role == "efsun_ad" or l.role == "ozellik_ad" then
             Line(tooltip, l.text, "ZoFontGameBold", GOLD)
-        elseif l.role == "bilgi" then
+        elseif l.role == "bilgi" or l.role == "cp_bonus" then
             Line(tooltip, l.text, "ZoFontGame", STAT)
         elseif l.role == "hikaye" then
             Line(tooltip, l.text, "ZoFontGameSmall", DIM)
@@ -185,6 +188,10 @@ end
 
 local function SkillLine(tooltip, skillLineId)
     T.Append(tooltip, "yetenek", Collect.SkillLineEntries(skillLineId))
+end
+
+local function Champion(tooltip, championSkillId, pendingPoints)
+    T.Append(tooltip, "yetenek", Collect.ChampionEntries(championSkillId, pendingPoints))
 end
 
 local function Hook(tooltip, method, fn)
@@ -219,6 +226,8 @@ local function HookItems(tooltip)
         ItemLink(self, Api("GetAttachedItemLink", mailId, slot, style()))
     end)
     Hook(tooltip, "SetQuestReward", function(self, index) ItemLink(self, Api("GetQuestRewardItemLink", index, style())) end)
+    -- set koleksiyonu penceresi
+    Hook(tooltip, "SetItemSetCollectionPieceLink", function(self, link) ItemLink(self, link) end)
 end
 
 local function MorphAbilityId(skillType, lineIndex, skillIndex, morphSlot, overrideAbilityId)
@@ -259,6 +268,10 @@ function T.InstallHooks()
     HookItems(FY.G("PopupTooltip"))
     HookSkills(FY.G("SkillTooltip"))
     HookActionBar(FY.G("AbilityTooltip"))
+    -- sampiyon puani yildizlari ve CP cubugu (oyun ChampionSkillTooltip:SetChampionSkill kullanir)
+    Hook(FY.G("ChampionSkillTooltip"), "SetChampionSkill", function(self, id, pendingPoints)
+        Champion(self, id, pendingPoints)
+    end)
 end
 
 ---------------------------------------------------------------- karakterin yetenek ve esyalarini tarama
@@ -301,7 +314,8 @@ local function BagWork(work, bagName)
     end
 end
 
--- Tarama is listesi: giyilenler, satin alinmis yetenekler, canta, kalan yetenekler, banka.
+-- Tarama is listesi: giyilenler, satin alinmis yetenekler, sampiyon puanlari, canta, kalan yetenekler, banka,
+-- sonra koleksiyondaki tum setler (adlari ve bonuslari onceden cevrilsin).
 function T.BuildScan()
     local work = {}
     BagWork(work, "BAG_WORN")
@@ -318,10 +332,25 @@ function T.BuildScan()
                 end
             end
         end
-        if pass == 1 then BagWork(work, "BAG_BACKPACK") end
+        if pass == 1 then
+            for _, cp in ipairs(Collect.ChampionSkillIds()) do
+                work[#work + 1] = function() CheckEntries("yetenek", Collect.ChampionEntries(cp, 0)) end
+            end
+            BagWork(work, "BAG_BACKPACK")
+        end
     end
     BagWork(work, "BAG_BANK")
     BagWork(work, "BAG_SUBSCRIBER_BANK")
+    work[#work + 1] = function()
+        -- setler en sonda ve ayri adimlarda (her adimda bir set)
+        local links = Collect.SetPieceLinks()
+        local s = T.scan
+        if not s then return end
+        for i = #links, 1, -1 do
+            local link = links[i]
+            table.insert(s.work, s.pos, function() T.CheckLink(link) end)
+        end
+    end
     return work
 end
 

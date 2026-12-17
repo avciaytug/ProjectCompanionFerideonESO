@@ -1,3 +1,3 @@
 """Feride Yoldaş: Elder Scrolls Online için Türkçe yapay zekâ yol arkadaşı (masaüstü tarafı)."""
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"

@@ -170,6 +170,17 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(back["karakterler"][h.mock.charId]["gorevler"], char["gorevler"])
         self.assertEqual(back["karakterler"][h.mock.charId]["kitaplar"][0]["body"], h.fixture["book"]["body"])
 
+    def test_chat_hint_once_per_version(self):
+        h = started()
+        h.advance(13000)
+        hints = [p for p in h.printed() if "/fsor" in p]
+        self.assertEqual(len(hints), 1, h.printed())
+        self.assertIn("Sohbet sekmesinde", hints[0])
+        self.assertEqual(h.FY.settings.sohbetIpucu, h.FY.version)
+        h.fire("EVENT_PLAYER_ACTIVATED", True)  # bölge değişimi: yeniden yazılmaz
+        h.advance(13000)
+        self.assertEqual(len([p for p in h.printed() if "/fsor" in p]), 1)
+
     def test_slash_commands(self):
         h = started()
         h.slash("durum")
@@ -192,10 +203,18 @@ class ScenarioTests(unittest.TestCase):
         h.slash("kaydet")
         h.advance(500)
         self.assertEqual(list(h.to_py(h.mock.reloads)), ["ingame"])
+        self.assertFalse(h.FY.Panel.IsVisible())
         h.G.SLASH_COMMANDS["/fsor"]("hızlı soru")
         out = "\n".join(h.printed())
         self.assertIn("Köprü: açık", out)
         self.assertIn("Feride'ye iletildi: hızlı soru", out)
+        # yanıt görünsün diye panel Sohbet sekmesinde açılır, soru sohbet kaydına yazılır
+        self.assertTrue(h.FY.Panel.IsVisible())
+        self.assertEqual(h.FY.Panel.tab, "sohbet")
+        self.assertIn("hızlı soru", h.FY.Panel.ChatText())
+        h.G.SLASH_COMMANDS["/fsor"]("   ")  # boş soru: hiçbir şey olmaz
+        h.slash("Kaptan nerede?")  # /feride <soru> da aynı yoldan
+        self.assertIn("Kaptan nerede?", h.FY.Panel.ChatText())
         self.assertIsNone(h.FY.errorCount, h.FY.lastError)
         # kip 1 + 6 px + 120 ms ile de çözülmeli
         h.slash("test")

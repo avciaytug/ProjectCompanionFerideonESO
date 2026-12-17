@@ -137,6 +137,11 @@ def _clean_output(text: str) -> str:
 
 
 _NON_WORD = re.compile(r"[^\w{}]+")
+# Öncelik bu değer ve üstündeyse iş "toplu"dur (karakterin tüm yetenek/eşya/set/CP metinleri): oyun öndeyken
+# bekler, çünkü model oyunla aynı ekran kartını ve belleği kullanır (oyun takılır). Daha küçük öncelikler (konuşma,
+# görev, bakılan bilgi kutusu, sohbet) hemen çevrilir.
+BULK_PRIO = 40
+MAX_TEMPLATE_FAILURES = 3  # bu kadar oturumda yer tutucuları bozulan kalıp bir daha denenmez (boşa GPU harcanmasın)
 SAME_MARK = "|ayni"  # kalip.model sonunda: ikinci denemede de aynı kaldı (özel ad), yeniden çevrilmez
 
 
@@ -179,6 +184,9 @@ class TranslationCache:
         # yetenek ve eşya kalıpları (sayılar {1}, {2}...): anahtar = lua_hash(kalıp)
         self.db.execute("CREATE TABLE IF NOT EXISTS kalip (anahtar TEXT PRIMARY KEY, kaynak TEXT, tr TEXT, "
                         "model TEXT, tur TEXT, zaman INTEGER)")
+        # çevirisi bozuk çıkan (yer tutucuları korunmayan) kalıplar: oturumlar arası deneme sayısı
+        self.db.execute("CREATE TABLE IF NOT EXISTS basarisiz (anahtar TEXT PRIMARY KEY, kaynak TEXT, tur TEXT, "
+                        "deneme INTEGER, zaman INTEGER)")
         self.db.commit()
         self.version = 0
 
@@ -234,6 +242,21 @@ class TranslationCache:
                             (lua_hash(tpl), tpl, tr, model, kind, int(time.time())))
             self.db.commit()
             self.version += 1
+
+    def note_failure(self, tpl: str, kind: str = "") -> int:
+        """Kalıbın çevirisi bir kez daha tutmadı; toplam deneme sayısını döndürür."""
+        key = lua_hash(tpl)
+        with self.lock:
+            self.db.execute("INSERT INTO basarisiz VALUES (?,?,?,1,?) ON CONFLICT(anahtar) DO UPDATE SET "
+                            "deneme = deneme + 1, zaman = excluded.zaman", (key, tpl, kind, int(time.time())))
+            self.db.commit()
+            row = self.db.execute("SELECT deneme FROM basarisiz WHERE anahtar=?", (key,)).fetchone()
+        return int(row[0]) if row else 0
+
+    def failures(self, tpl: str) -> int:
+        with self.lock:
+            row = self.db.execute("SELECT deneme FROM basarisiz WHERE anahtar=?", (lua_hash(tpl),)).fetchone()
+        return int(row[0]) if row else 0
 
     def drop_untranslated_templates(self) -> list[tuple[str, str]]:
         """Modelin çevirmeden bıraktığı (kaynağın aynısı) kalıpları siler ki yeniden çevrilsinler. İkinci denemede
@@ -300,6 +323,9 @@ class Translator(threading.Thread):
         self.chat_base = ""             # sohbetin şu an kullandığı sunucu (sohbet modeli kapalıysa çeviri sunucusu)
         self.retry_wait = 15.0          # hiçbir model açık değilken işler bu aralıkla yeniden denenir
         self.cancel_current = threading.Event()
+        # toplu işler (öncelik >= BULK_PRIO) yalnızca bu True dönerken çalışır (oyun öndeyken bekler); None: hep
+        self.bulk_gate: Callable[[], bool] | None = None
+        self.bulk_paused = False
         self.current: dict | None = None
         self.last_error = ""
         self.done_count = 0
@@ -370,6 +396,9 @@ class Translator(threading.Thread):
                 k = "kalip:" + lua_hash(t)
                 if k in self.pending or k in self.failed:
                     continue
+                if self.cache.failures(t) >= MAX_TEMPLATE_FAILURES:
+                    self.failed.add(k)  # önceki oturumlarda da hep bozuk çıktı: model bir daha uğraşmasın
+                    continue
                 self.pending.add(k)
                 todo.append(t)
         batch: list[str] = []
@@ -393,6 +422,22 @@ class Translator(threading.Thread):
         for text, kind in self.cache.drop_untranslated_templates():
             by_kind.setdefault(kind if kind in TEMPLATE_KINDS else "yetenek", []).append(text)
         return sum(self.request_templates(texts, kind, prio=47) for kind, texts in by_kind.items())
+
+    def bulk_left(self) -> int:
+        """Sırada bekleyen toplu iş sayısı (şu an çevrilen toplu iş dahil)."""
+        with self.cv:
+            n = sum(1 for prio, _, _ in self.heap if prio >= BULK_PRIO)
+        cur = self.current
+        return n + (1 if cur is not None and cur.get("_prio", 0) >= BULK_PRIO else 0)
+
+    def _bulk_blocked(self) -> bool:
+        gate = self.bulk_gate
+        if gate is None:
+            return False
+        try:
+            return not gate()
+        except Exception:  # noqa: BLE001 - kapı hatası çeviriyi durdurmasın
+            return False
 
     def template_queue(self) -> int:
         """Çevrilmeyi bekleyen yetenek/eşya metni sayısı."""
@@ -424,12 +469,21 @@ class Translator(threading.Thread):
         self.cancel_current.clear()
         temp = float(self.settings.get("llm.ceviri_sicaklik", 0.2))
         out = []
+        # toplu iş sürerken oyun öne gelirse saniyede bir bakılır: iş bırakılır (sıraya geri döner), ekran kartı
+        # oyuna kalır
+        bulk = (self.current or {}).get("_prio", 0) >= BULK_PRIO and self.bulk_gate is not None
+        next_check = time.monotonic() + 1.0
         with self.locks.get(client.base):
             for piece in client.stream_chat(messages, temperature=temp, max_tokens=max_tokens,
                                             cancel=self.cancel_current):
                 out.append(piece)
                 if on_piece:
                     on_piece("".join(out))
+                if bulk and time.monotonic() >= next_check:
+                    next_check = time.monotonic() + 1.0
+                    if self._bulk_blocked():
+                        self.bulk_paused = True
+                        self.cancel_current.set()
         if self.cancel_current.is_set():
             return None
         return "".join(out).strip()
@@ -504,9 +558,14 @@ class Translator(threading.Thread):
                 return self._template_one(client, text, kind, strict=True)  # İngilizce bıraktı: açıkça bir kez daha
             self._store_template(client, text, tr, kind, same=same)
         else:
-            # sayı yerleri tutmadı: bu oturumda yeniden denenmez (oyunda İngilizcesi kalır)
+            # sayı yerleri tutmadı: bu oturumda yeniden denenmez (oyunda İngilizcesi kalır); deneme sayısı saklanır,
+            # MAX_TEMPLATE_FAILURES oturumdan sonra hiç denenmez
             with self.cv:
                 self.failed.add("kalip:" + lua_hash(text))
+            try:
+                self.cache.note_failure(text, kind)
+            except sqlite3.Error:
+                log.exception("başarısız kalıp kaydedilemedi")
             log.info("kalıp çevirisi yer tutucuları korumadı: %r -> %r", text[:80], tr[:80])
         return True
 
@@ -602,7 +661,22 @@ class Translator(threading.Thread):
             with self.cv:
                 if not self.heap:
                     continue
+                top = self.heap[0][0]
+            if top >= BULK_PRIO and self._bulk_blocked():
+                # oyun önde: toplu çeviri bekler (acil işler gelirse cv uyandırır, onlar önce çevrilir)
+                self.bulk_paused = True
+                with self.cv:
+                    self.cv.wait(timeout=1.0)
+                continue
+            self.bulk_paused = False
+            with self.cv:
+                if not self.heap:
+                    continue
                 prio, _, job = heapq.heappop(self.heap)
+                if prio >= BULK_PRIO and self._bulk_blocked():
+                    heapq.heappush(self.heap, (prio, next(self.counter), job))  # arada oyun öne geldi
+                    continue
+            job["_prio"] = prio
             self.current = job
             client = None
             try:

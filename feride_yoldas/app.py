@@ -400,27 +400,37 @@ class FerideApp:
                         continue
                 except LlmError:
                     pass
-                m = self.servers.find(name)
-                if not m:
+                names = [name]
+                backup = (self.settings.get("modeller.ceviri_yedek", "") or "") if target == "ceviri" else ""
+                if backup and backup != name:
+                    names.append(backup)  # ana model belleğe sığmazsa (ör. FerIDE büyük bir model açtıysa) küçüğü
+                found = [m for m in (self.servers.find(n) for n in names) if m]
+                if not found:
                     if not quiet:
                         self.set_notice(f"Model bulunamadı: {name}", 8)
                     continue
                 label = "Çeviri" if target == "ceviri" else "Sohbet"
-                try:
-                    check = getattr(self.servers, "check_memory", None)
-                    if check:
-                        check(m["yol"])  # bellek yoksa "hazırlanıyor" demeden vazgeç
-                    self.set_notice(f"{label} modeli hazırlanıyor: {m['ad']}…", 60)
-                    srv = self.servers.start(m["yol"], port=self._free_local_port(prof.get("base_url", "")))
-                except models.MemoryShort:
-                    short = True
-                    self._memory_notice(label, quiet)
-                    continue
-                except Exception as e:  # noqa: BLE001
-                    self._model_retry_at = time.time() + 600  # bozuk kurulumu dakikada bir yüklemeye çalışma
-                    if not quiet or time.time() - self._short_notice_at >= 600:
-                        self._short_notice_at = time.time()
-                        self.set_notice(f"{label} modeli başlatılamadı: {e}", 10)
+                srv = None
+                for i, m in enumerate(found):
+                    last = i == len(found) - 1
+                    try:
+                        check = getattr(self.servers, "check_memory", None)
+                        if check:
+                            check(m["yol"])  # bellek yoksa "hazırlanıyor" demeden vazgeç
+                        self.set_notice(f"{label} modeli hazırlanıyor: {m['ad']}…", 60)
+                        srv = self.servers.start(m["yol"], port=self._free_local_port(prof.get("base_url", "")))
+                        break
+                    except models.MemoryShort:
+                        if last:
+                            short = True
+                            self._memory_notice(label, quiet)
+                    except Exception as e:  # noqa: BLE001
+                        if last:
+                            self._model_retry_at = time.time() + 600  # bozuk kurulumu dakikada bir yüklemeye çalışma
+                            if not quiet or time.time() - self._short_notice_at >= 600:
+                                self._short_notice_at = time.time()
+                                self.set_notice(f"{label} modeli başlatılamadı: {e}", 10)
+                if srv is None:
                     continue
                 with self._auto_lock:
                     if srv.get("pid") and srv["pid"] not in self.auto_started:

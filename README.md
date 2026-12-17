@@ -69,7 +69,7 @@ Klasörler:
 **Oyunu "ESO + Feride" kısayoluyla açın (önerilen).** Feride penceresiz başlar ve oyunu Steam'den açar:
 
 - Steam ve ESO başlatıcısı (yama, giriş) boyunca Feride bekler. Oyun penceresi açılınca köprü bağlanır.
-- Çeviri modeli kapalıysa Ayarlar'da seçilen model (ör. Gemma 4 12B) çeviri profilinin portunda kendiliğinden başlatılır. Oyun ekranında "Feride hazır" bildirimi çıkar; ilk NPC konuşmasında Türkçe altyazı hazırdır.
+- Çeviri modeli kapalıysa Ayarlar'da seçilen model (`modeller.ceviri_modeli`, ör. Gemma 4 26B-A4B) çeviri profilinin portunda kendiliğinden başlatılır. Belleğe sığmazsa yedek model (`modeller.ceviri_yedek`, ör. Gemma 4 12B) açılır. Gemma 4 26B-A4B her sözcükte modelin yalnızca küçük bir bölümünü kullanır: bu bilgisayarda 12B'den yaklaşık 2,7 kat hızlı çevirir (aynı 12 kalıp 12,8 sn'ye karşı 34,6 sn) ve oyunla paylaşılan belleği daha az yorar. Oyun ekranında "Feride hazır" bildirimi çıkar; ilk NPC konuşmasında Türkçe altyazı hazırdır.
 - Bellek hesabında Windows'un sayfa dosyasını kendisi büyütebileceği de sayılır (başka büyük bir model açıkken boş bellek az görünür); model açıldıktan sonra da en az 8 GB boş kalmalıdır, bilgisayar sınıra itilmez. Yetmezse Feride bir kez "belleği dolu" der ve oyun sürdükçe dakikada bir sessizce yeniden dener; bellek boşalınca model açılır. O arada çeviri işleri kaybolmaz, sırada bekler (model yüklenirken de).
 - Sohbet modeli kapalıysa (ör. eski bir port) sohbeti çeviri modeli yanıtlar.
 - Altyazı ve sohbet katmanları yalnızca oyun öndeyken görünür; görev çubuğunda yer almazlar.
@@ -137,7 +137,7 @@ py -3.12 -m pip install -r requirements-dev.txt
 py -3.12 -m unittest discover -s tests -v
 ```
 
-143 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
+144 test oyun olmadan çalışır; GitHub Actions'ta her gönderimde Windows'ta da koşar:
 - Eklenti gerçek Lua 5.1'de (lupa), ESO API'sini taklit eden katı bir ortamda yüklenir. Olmayan bir API ya da tanımsız bir global kullanılırsa test düşer.
 - Şerit piksele çevrilip Python çözücüsüyle uçtan uca okunur: UI ölçekleri, hücre boyları, gürültü ve ölçülen HDR eğrisiyle.
 - Yetenek ve eşya bilgi kutuları: Lua ile Python kalıp kuralının 600+ rastgele metinde aynı sonucu verdiği, bilgi kutusuna sayıları yerine konmuş Türkçe satırların eklendiği, eksiklerin istendiği, tarama sırası ve parça parça gönderim, kanca hatasının oyunun bilgi kutusunu bozmadığı, toplu çeviride yer tutucu denetimi ve yeniden deneme; zırh, silah, kalkan ve takı özellik satırları, yetenek süre/menzil/alan/maliyet satırları, tabloda olmayan adın çeviriye gönderilmesi; İngilizce bırakılan adların yeniden çevrilmesi ve büyük harfli başlıklar.

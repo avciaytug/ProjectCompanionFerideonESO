@@ -107,6 +107,29 @@ class GameReadinessTests(unittest.TestCase):
         self.assertTrue(wait_for(lambda: self.fake.stopped == [4242]))
         self.assertEqual(self.app.auto_started, [])
 
+    def test_falls_back_to_smaller_model_when_memory_is_short(self):
+        from feride_yoldas import models
+
+        self.app.settings.update({"modeller": {"ceviri_modeli": "gemma-4-26B-A4B-it-Q8_0",
+                                               "ceviri_yedek": "gemma-4-12b-it-Q8_0"}})
+        self.fake.find = lambda name: {"ad": name, "yol": f"C:/m/{name}.gguf", "boyut": 1}
+        self.short = {"26B"}
+
+        def check(path):
+            if any(s in path for s in self.short):
+                raise models.MemoryShort("dolu")
+
+        self.fake.check_memory = check
+        self.assertEqual(self.app.ensure_models("oyun"), ["gemma-4-12b-it-Q8_0"])  # büyük sığmadı: küçüğü
+        self.assertEqual(self.fake.started, [("C:/m/gemma-4-12b-it-Q8_0.gguf", self.port)])
+        self.assertIn("hazır", self.app.notice["metin"])
+        self.app.stop_auto_models()
+        self.short = {"26B", "12b"}  # ikisi de sığmıyor: bellek uyarısı, model açılmaz
+        self.assertEqual(self.app.ensure_models("oyun"), [])
+        self.assertIn("belleği dolu", self.app.notice["metin"])
+        self.short = set()
+        self.assertEqual(self.app.ensure_models("tekrar"), ["gemma-4-26B-A4B-it-Q8_0"])  # bellek boşalınca büyüğü
+
     def test_running_translation_model_is_left_alone(self):
         FakeClient.up.add(f"http://127.0.0.1:{self.port}/v1")
         self.assertEqual(self.app.ensure_models("oyun"), [])

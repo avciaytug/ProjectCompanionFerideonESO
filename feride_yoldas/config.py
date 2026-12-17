@@ -51,7 +51,9 @@ DEFAULTS: dict = {
     # otomatik: sohbet modeli kapalıysa başlatılacak model (ad ya da yol; kur.ps1 doldurur)
     # ceviri_modeli: oyun açılınca çeviri sunucusu kapalıysa başlatılacak model (çeviri profilinin portunda)
     # kapat_dk: oyun kapandıktan bu kadar dakika sonra Feride'nin kendi başlattığı modeller kapatılır (0: kapatma)
-    "modeller": {"baglam": 16384, "ek_klasorler": [], "otomatik": "", "ceviri_modeli": "", "kapat_dk": 3},
+    # ceviri_yedek: ceviri_modeli belleğe sığmazsa (ya da açılamazsa) başlatılacak daha küçük model
+    "modeller": {"baglam": 16384, "ek_klasorler": [], "otomatik": "", "ceviri_modeli": "", "ceviri_yedek": "",
+                 "kapat_dk": 3},
     "persona": {"ek": ""},
 }
 

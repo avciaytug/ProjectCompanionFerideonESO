@@ -47,12 +47,29 @@ class PagefileGrowthTests(unittest.TestCase):
         return pagefile_growth(phys_gib * GiB, limit_gib * GiB, files,
                                disk_usage=lambda d: Usage(total_gib * GiB, 0, free_gib * GiB)) / GiB
 
-    def test_system_managed_pagefile_can_grow_to_three_times_ram(self):
-        # bugün 48 GB sayfa dosyası; Windows 96 GB'a kadar büyütebilir, diskte 20 GB kalmalı
-        self.assertEqual(self.grow([("C:", None)], free_gib=70), 48)
+    def test_system_managed_pagefile_counts_up_to_two_times_ram(self):
+        # bugün 48 GB sayfa dosyası; hesapta en çok 64 GB'a (RAM'in 2 katı) büyür, diskte 20 GB kalmalı
+        self.assertEqual(self.grow([("C:", None)], free_gib=70), 16)
         self.assertEqual(self.grow([("C:", None)], free_gib=30), 10)   # disk sınırlar
         self.assertEqual(self.grow([("C:", None)], free_gib=15), 0)    # disk dolu: büyüme yok
         self.assertEqual(self.grow([("C:", None)], free_gib=500, total_gib=400), 2)  # birimin 1/8'i: 50 GB
+        self.assertEqual(self.grow([("C:", None)], free_gib=200, limit_gib=100), 0)  # zaten 2 katta
+
+    def test_big_model_waits_while_another_big_model_is_open(self):
+        """2026-12-18 akşamı: oyun + FerIDE'nin 27B modeli açıkken 26B açıldı, boş commit 0,7 GB'a indi.
+        O andaki ölçümlerle 26B reddedilmeli, 12B açılabilmeli."""
+        from feride_yoldas import models
+
+        phys, limit, avail = 31.6 * GiB, 77.5 * GiB, 15.5 * GiB
+        grow = models.pagefile_growth(int(phys), int(limit), [("C:", None)],
+                                      disk_usage=lambda d: Usage(912 * GiB, 0, 71 * GiB))
+        startable = avail + grow
+        big = models.memory_need(26_860_000_000)    # gemma-4-26B-A4B-it-Q8_0.gguf
+        small = models.memory_need(12_670_000_000)  # gemma-4-12b-it-Q8_0.gguf
+        self.assertGreater(big + models.MEMORY_MARGIN, startable)
+        self.assertLessEqual(small + models.MEMORY_MARGIN, startable)
+        # oyun ve FerIDE'nin modeli kapalıyken (commit'in ~32 GB'ı boşalır) büyük model yine açılabilir
+        self.assertLessEqual(big + models.MEMORY_MARGIN, startable + 32 * GiB)
 
     def test_fixed_size_or_several_pagefiles(self):
         self.assertEqual(self.grow([("C:", 64 * GiB)], free_gib=200), 16)

@@ -30,6 +30,10 @@ PORT_RANGE = range(8083, 8100)
 MIN_SIZE = 200 * 1024 * 1024
 PAGEFILE_DISK_RESERVE = 20 * 1024 ** 3  # sayfa dosyası büyüse de diskte en az bu kadar yer kalsın
 MEMORY_MARGIN = 8 * 1024 ** 3  # model açıldıktan sonra da bu kadar bellek boş kalmalı (oyun ve diğer uygulamalar)
+# Boyutu Windows yönetilen sayfa dosyası belgelere göre RAM'in 3 katına kadar büyür. Bu bilgisayarda ise
+# 2026-12-18 21:31'de sayfa dosyası RAM'in ~2 katındayken (commit sınırı 94 GB) bellek bitti ve model çöktü:
+# Windows ya daha fazla büyütmedi ya da büyütmeye yetişemedi. Bu yüzden hesapta 2 kat sayılır.
+PAGEFILE_RAM_FACTOR = 2
 
 
 class MemoryShort(RuntimeError):
@@ -261,8 +265,8 @@ def paging_files() -> list[tuple[str, int | None]]:
 def pagefile_growth(total_phys: int, commit_limit: int, files: list[tuple[str, int | None]],
                     disk_usage=shutil.disk_usage) -> int:
     """Commit sınırı daha ne kadar büyüyebilir (bayt): Windows sayfa dosyasını gerektiğinde kendisi büyütür.
-    Boyutu Windows yönetiyorsa üst sınır RAM'in 3 katıdır (birimin 1/8'iyle sınırlı). Diskte
-    PAGEFILE_DISK_RESERVE kadar yer bırakılır. Birden çok sayfa dosyasında temkinli davranılır (0)."""
+    Boyutu Windows yönetiyorsa üst sınır RAM'in PAGEFILE_RAM_FACTOR katı sayılır (birimin 1/8'iyle sınırlı).
+    Diskte PAGEFILE_DISK_RESERVE kadar yer bırakılır. Birden çok sayfa dosyasında temkinli davranılır (0)."""
     if len(files) != 1:
         return 0
     drive, max_size = files[0]
@@ -271,7 +275,7 @@ def pagefile_growth(total_phys: int, commit_limit: int, files: list[tuple[str, i
     except OSError:
         return 0
     if max_size is None:
-        max_size = min(3 * total_phys, du.total // 8)
+        max_size = min(PAGEFILE_RAM_FACTOR * total_phys, du.total // 8)
     current = max(0, commit_limit - total_phys)  # bugünkü sayfa dosyası (yaklaşık)
     return max(0, min(max_size - current, du.free - PAGEFILE_DISK_RESERVE))
 

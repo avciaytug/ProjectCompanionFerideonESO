@@ -116,6 +116,38 @@ def is_feride_binary(exe: str) -> bool:
 # zaten sırayla gider), düşük işlemci önceliği, beklerken işlemciyi döndürmez (--poll 0), az iş parçacığı,
 # komut istemi küçük parçalarla işlenir (-ub 256: oyunun karelerine daha sık sıra gelir).
 GAME_FRIENDLY_ARGS = ["-np", "1", "--prio", "-1", "--poll", "0", "-t", "4", "-ub", "256"]
+# Yeni llama-server sürümleri eski istemlerin işlenmiş hâlini bellekte saklar (--cache-ram, varsayılan 8 GB). Her
+# yeni çeviri metniyle büyür: 2026-12-18'de 26B model 27 GB'tan 37 GB'a çıktı, oyun ve FerIDE'nin modeliyle birlikte
+# Windows'un sanal belleği bitti ve model çöktü. Çeviri istemleri hep farklıdır, bu önbellekten kazanç yoktur.
+NO_PROMPT_CACHE_ARGS = ["--cache-ram", "0"]
+_help_cache: dict[tuple[str, float], str] = {}
+
+
+def server_help(exe) -> str:
+    """llama-server --help çıktısı (çalışmazsa boş); sürümün hangi seçenekleri tanıdığını anlamak için, program
+    dosyası başına bir kez çalıştırılır."""
+    try:
+        key = (str(exe), Path(exe).stat().st_mtime)
+    except OSError:
+        return ""
+    if key not in _help_cache:
+        try:
+            out = subprocess.run([str(exe), "--help"], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", timeout=60, stdin=subprocess.DEVNULL,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            _help_cache[key] = (out.stdout or "") + (out.stderr or "")
+        except (OSError, subprocess.SubprocessError):
+            _help_cache[key] = ""
+    return _help_cache[key]
+
+
+def game_friendly_args(exe) -> list[str]:
+    """Oyunla birlikte çalışacak sunucunun ek seçenekleri; istem önbelleği yalnızca sürüm tanıyorsa kapatılır
+    (tanımadığı seçenekle sunucu hiç açılmaz; o seçeneği tanımayan eski sürümde bu önbellek de yoktur)."""
+    args = list(GAME_FRIENDLY_ARGS)
+    if NO_PROMPT_CACHE_ARGS[0] in server_help(exe):
+        args += NO_PROMPT_CACHE_ARGS
+    return args
 
 
 def lower_gpu_priority(pid: int) -> bool:
@@ -409,7 +441,7 @@ class ServerManager:
             alias = path.stem
             ctx = int(self.settings.get("modeller.baglam", 16384) or 16384)
             cmd = [str(exe), "-m", str(path), "--host", "127.0.0.1", "--port", str(port), "-ngl", "99",
-                   "--ctx-size", str(ctx), "-fa", "on", "--jinja", "--alias", alias] + GAME_FRIENDLY_ARGS
+                   "--ctx-size", str(ctx), "-fa", "on", "--jinja", "--alias", alias] + game_friendly_args(exe)
             si = None
             flags = 0
             if sys.platform == "win32":

@@ -35,6 +35,9 @@ CUIRASS = "|H1:item:147237:370:50:0:0:0:0:0:0:0:0:0:0:0:0:1:0:0:0:10000:0|h|h"
 SWORD = "|H1:item:43529:308:50:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0|h|h"
 AMULET = "|H1:item:43593:30:1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0|h|h"
 SHIELD = "|H1:item:43556:308:50:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0|h|h"
+STAFF = "|H1:item:166132:363:50:0:0:0:0:0:0:0:0:0:0:0:0:15:0:0:0:10000:0|h|h"  # çantada, takas edilebilir
+FRONT = "|H1:item:166200:363:50:0:0:0:0:0:0:0:0:0:0:0:0:1:0:0:0:10000:0|h|h"  # ön çubukta giyilen
+BACK = "|H1:item:166300:363:50:0:0:0:0:0:0:0:0:0:0:0:0:1:0:0:0:10000:0|h|h"   # arka çubukta giyilen
 
 ITEMS = {
     ROBE: {
@@ -295,6 +298,51 @@ class TooltipTests(unittest.TestCase):
         self.assertEqual(lines[:2], ["Sahte Tanrı'nın Kusursuz Kuşağı", "Kusursuz Sahte Tanrı Bağlılığı"])
         self.assertIn("(|cffffff2|r parça) Maksimum Magicka'yı |cffffff1096|r artırır", lines)
         self.assertEqual(lines[-1], "(Bazı bölümlerin Türkçesi hazırlanıyor...)")  # 5 parça bonusu henüz yok
+        self.assertIsNone(h.FY.errorCount)
+
+    def test_comparison_tooltips_and_status_line(self):
+        h = harness(translations=dict(TR, **{"Deadly Inferno Staff": "Ölümcül Ateş Asası",
+                                             "Lightning Staff of the Resilient Yokeda": "Dirençli Yokeda'nın Şimşek Asası",
+                                             "Celestial": "Göksel"}))
+        G = h.G
+        items = dict(ITEMS)
+        items[STAFF] = {"name": "Ophidian Inferno Staff of Celerity^n", "collectionPiece": True, "style": 3,
+                        "tradeSecs": 7020, "compare": [G.EQUIP_SLOT_MAIN_HAND, G.EQUIP_SLOT_BACKUP_MAIN]}
+        items[FRONT] = {"name": "Deadly Inferno Staff^n", "bound": True, "reconstructed": True, "collectionPiece": True}
+        items[BACK] = {"name": "Lightning Staff of the Resilient Yokeda^n"}
+        h.mock.items = lua_items(h, items)
+        h.mock.styles = h.to_lua({3: "Celestial"})
+        h.mock.collected = h.to_lua({166200: True})
+        h.mock.bags = h.to_lua({G.BAG_WORN: {"size": 22, G.EQUIP_SLOT_MAIN_HAND: FRONT, G.EQUIP_SLOT_BACKUP_MAIN: BACK},
+                                G.BAG_BACKPACK: {"size": 6, 2: STAFF}})
+        h.fire("EVENT_ADD_ON_LOADED", "FerideYoldas")
+        it, c1, c2 = G.ItemTooltip, G.ComparativeTooltip1, G.ComparativeTooltip2
+        it.SetBagItem(it, G.BAG_BACKPACK, 2)
+        lines = texts(it)
+        self.assertIn("Stil: Göksel", lines)
+        self.assertIn("Set koleksiyonunda yok: bağlarsan eklenir  ·  "
+                      "Takas süresi: |cffffff1 sa 57 dk|r (listedeki oyuncularla)", lines)
+        # karşılaştırma kutularını oyun kendisi doldurur; eklenti her birine o yuvada giyilenin Türkçesini ekler
+        it.HideComparativeTooltips(it)
+        it.ShowComparativeTooltips(it)
+        self.assertEqual(texts(c1)[0], "Ölümcül Ateş Asası")
+        self.assertIn("Yeniden yapılmış  ·  Bağlı", texts(c1))
+        self.assertEqual(texts(c2)[0], "Dirençli Yokeda'nın Şimşek Asası")
+        self.assertEqual(c1.equippedSlot, G.EQUIP_SLOT_MAIN_HAND)  # oyunun kendi işleyicisi de çalıştı
+        # oyun yuvaları başka sırayla koysa da her kutuya kendi eşyası
+        h.mock.compareSwap = True
+        it.HideComparativeTooltips(it)
+        it.ShowComparativeTooltips(it)
+        self.assertEqual(texts(c1)[0], "Dirençli Yokeda'nın Şimşek Asası")
+        self.assertEqual(texts(c2)[0], "Ölümcül Ateş Asası")
+        # tek yuvada eşya: ikinci kutu gizli kalır, ona satır eklenmez
+        h.mock.compareSwap = False
+        h.mock.bags[G.BAG_WORN][G.EQUIP_SLOT_BACKUP_MAIN] = None
+        it.HideComparativeTooltips(it)
+        it.ShowComparativeTooltips(it)
+        self.assertEqual(texts(c1)[0], "Ölümcül Ateş Asası")
+        self.assertTrue(c2.hidden)
+        self.assertEqual(texts(c2), [])
         self.assertIsNone(h.FY.errorCount)
 
     def test_item_property_lines(self):

@@ -403,6 +403,15 @@ ITEM_TRAIT_TYPE_NONE, ITEM_TRAIT_TYPE_WEAPON_SHARPENED, ITEM_TRAIT_TYPE_ARMOR_DI
 ITEM_TRAIT_TYPE_JEWELRY_ARCANE = 22
 COMBAT_MECHANIC_FLAGS_MAGICKA, COMBAT_MECHANIC_FLAGS_HEALTH, COMBAT_MECHANIC_FLAGS_STAMINA = 1, 2, 4
 COMBAT_MECHANIC_FLAGS_ULTIMATE = 8
+EQUIP_SLOT_NONE, EQUIP_SLOT_MAIN_HAND, EQUIP_SLOT_OFF_HAND, EQUIP_SLOT_BACKUP_MAIN = -1, 4, 5, 20
+TOOLTIP_GAME_DATA_EQUIPPED_INFO, TOOLTIP_GAME_DATA_ITEM_ICON = 5, 7
+GAMEPLAY_ACTOR_CATEGORY_PLAYER, GAMEPLAY_ACTOR_CATEGORY_COMPANION = 0, 1
+ITEMSTYLE_NONE = 0
+-- MOCK.items[link] ek alanlari: bound, reconstructed, collectionPiece, style, tradeSecs (BoP takas suresi),
+-- compare = { equipSlot1, equipSlot2 } (karsilastirma yuvalari). MOCK.collected[itemId] = true: koleksiyonda.
+MOCK.collected = {}
+MOCK.styles = {}
+MOCK.compareSwap = false  -- true: oyun ikinci yuvayi birinci karsilastirma kutusuna koyar
 
 local function skillLine(st, ln)
     local t = MOCK.skillTypes[st]
@@ -566,6 +575,36 @@ function GetTradingHouseSearchResultItemLink() return "" end
 function GetTradingHouseListingItemLink() return "" end
 function GetAttachedItemLink() return "" end
 function GetQuestRewardItemLink() return "" end
+-- Esya durumu (oyunun bilgi kutusu koselerindeki kisa yazilar) ve karsilastirma yuvalari.
+function IsItemLinkBound(link) return item(link).bound == true end
+function IsItemLinkReconstructed(link) return item(link).reconstructed == true end
+function IsItemLinkSetCollectionPiece(link) return item(link).collectionPiece == true end
+function GetItemLinkItemId(link) return tonumber(tostring(link or ""):match("^|H%d:item:(%d+)")) or 0 end
+function IsItemSetCollectionPieceUnlocked(id)
+    if type(id) ~= "number" then error("IsItemSetCollectionPieceUnlocked: parca kimligi", 2) end
+    return MOCK.collected[id] == true
+end
+local function bagItem(bag, slot, fn)
+    if type(bag) ~= "number" or type(slot) ~= "number" then error(fn .. ": canta/yuva", 3) end
+    return item(GetItemLink(bag, slot))
+end
+function IsItemBoPAndTradeable(bag, slot) return bagItem(bag, slot, "IsItemBoPAndTradeable").tradeSecs ~= nil end
+function GetItemBoPTimeRemainingSeconds(bag, slot)
+    return bagItem(bag, slot, "GetItemBoPTimeRemainingSeconds").tradeSecs or 0
+end
+function GetItemLinkItemStyle(link) return item(link).style or ITEMSTYLE_NONE end
+function GetItemStyleName(id)
+    if type(id) ~= "number" then error("GetItemStyleName: stil", 2) end
+    return MOCK.styles[id] or ""
+end
+function GetItemLinkComparisonEquipSlots(link)
+    local c = item(link).compare or {}
+    return c[1] or EQUIP_SLOT_NONE, c[2] or EQUIP_SLOT_NONE
+end
+function GetWornBagForGameplayActorCategory(cat)
+    if type(cat) ~= "number" then error("GetWornBagForGameplayActorCategory: kategori", 2) end
+    return BAG_WORN
+end
 -- Sampiyon puanlari (CP): disiplin ve yildizlar.
 local function cpSkill(id)
     for _, d in ipairs(MOCK.champion) do
@@ -635,6 +674,14 @@ local function newTooltip(name)
         self.lines[#self.lines + 1] = { text = text, font = font, r = r, g = g, b = b }
     end
     function tt:AddControl(c) self.controls[#self.controls + 1] = c end
+    tt.hidden, tt.handlers = false, {}
+    function tt:IsHidden() return self.hidden end
+    function tt:SetHidden(h) self.hidden = h and true or false end
+    function tt:SetHandler(ev, fn, name)
+        if type(ev) ~= "string" then error("SetHandler: olay adi", 2) end
+        self.handlers[ev .. "/" .. (name or "")] = fn
+    end
+    function tt:GetHandler(ev, name) return self.handlers[ev .. "/" .. (name or "")] end
     return tt
 end
 ItemTooltip = newTooltip("ItemTooltip")
@@ -642,6 +689,49 @@ PopupTooltip = newTooltip("PopupTooltip")
 SkillTooltip = newTooltip("SkillTooltip")
 AbilityTooltip = newTooltip("AbilityTooltip")
 ChampionSkillTooltip = newTooltip("ChampionSkillTooltip")
+ComparativeTooltip1 = newTooltip("ComparativeTooltip1")
+ComparativeTooltip2 = newTooltip("ComparativeTooltip2")
+for _, ct in ipairs({ ComparativeTooltip1, ComparativeTooltip2 }) do
+    ct.hidden = true
+    -- oyunun kendi isleyicisi (ZO_ItemTooltip_OnAddGameData): ust kosedeki "Equipped"/"Main Hand Backup" yazisi
+    ct:SetHandler("OnAddGameData", function(self, gameDataType, equipSlot)
+        if gameDataType == TOOLTIP_GAME_DATA_EQUIPPED_INFO then self.equippedSlot = equipSlot end
+    end)
+end
+
+local function fireGameData(tt, ...)
+    for key, fn in pairs(tt.handlers) do
+        if key:find("^OnAddGameData/") then fn(tt, ...) end
+    end
+end
+
+-- Oyun motoru gibi: ana kutudaki esyanin karsilastirma yuvalarinda giyilen esya varsa karsilastirma kutularini
+-- doldurur (Lua kancalari cagrilmaz; yalniz OnAddGameData isleyicileri). MOCK.compareSwap: yuva sirasi farkli.
+function ItemTooltip:ShowComparativeTooltips()
+    local last = self.last or {}
+    local link = ""
+    if last[1] == "SetBagItem" then link = GetItemLink(last[2], last[3]) elseif last[1] == "SetLink" then link = last[2] end
+    local s1, s2 = GetItemLinkComparisonEquipSlots(link)
+    local slots = MOCK.compareSwap and { s2, s1 } or { s1, s2 }
+    local cts, n = { ComparativeTooltip1, ComparativeTooltip2 }, 0
+    for _, slot in ipairs(slots) do
+        local worn = slot ~= EQUIP_SLOT_NONE and GetItemLink(BAG_WORN, slot) or ""
+        if worn ~= "" then
+            n = n + 1
+            local ct = cts[n]
+            ct:ClearLines()
+            ct.hidden, ct.last = false, { "worn", slot }
+            fireGameData(ct, TOOLTIP_GAME_DATA_ITEM_ICON, "icon.dds")
+            fireGameData(ct, TOOLTIP_GAME_DATA_EQUIPPED_INFO, slot, GAMEPLAY_ACTOR_CATEGORY_PLAYER)
+        end
+    end
+end
+function ItemTooltip:HideComparativeTooltips()
+    for _, ct in ipairs({ ComparativeTooltip1, ComparativeTooltip2 }) do
+        ct:ClearLines()
+        ct.hidden = true
+    end
+end
 
 function ZO_Tooltip_AddDivider(tooltip)
     tooltip:AddControl({ divider = true })
@@ -664,6 +754,23 @@ function ZO_PostHook(objectTable, existingFunctionName, hookFunction)
         objectTable[existingFunctionName] = newFn
     end
     return existingFn
+end
+
+-- Resmi ZO_PostHookHandler (zo_hook.lua ile ayni): onceki isleyici calisir, sonra kanca.
+function ZO_PostHookHandler(control, handlerName, hookFunction)
+    local existingHandlerFunction = control:GetHandler(handlerName)
+    local newHandlerFunction
+    if existingHandlerFunction then
+        newHandlerFunction = function(...)
+            local returns = { existingHandlerFunction(...) }
+            hookFunction(...)
+            return unpack(returns)
+        end
+    else
+        newHandlerFunction = hookFunction
+    end
+    control:SetHandler(handlerName, newHandlerFunction)
+    return existingHandlerFunction
 end
 
 -- Oyundaki SecurePostHook bilgi kutularinda (userdata) "table expected, got userdata" hatasi verir;

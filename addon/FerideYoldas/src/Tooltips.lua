@@ -176,10 +176,11 @@ function T.Append(tooltip, kind, entries)
     end
 end
 
-local function ItemLink(tooltip, link)
+-- bag/slot biliniyorsa (canta, giyilen) durum satirinda takas suresi de yazilir
+local function ItemLink(tooltip, link, bag, slot)
     link = FY.Str(link)
     if link == "" then return end
-    T.Append(tooltip, "esya", Collect.ItemEntries(link))
+    T.Append(tooltip, "esya", Collect.ItemEntries(link, { status = true, bag = bag, slot = slot }))
 end
 
 local function Ability(tooltip, abilityId, rank)
@@ -209,9 +210,12 @@ local function HookItems(tooltip)
     local Api = FY.Api
     local style = function() return FY.G("LINK_STYLE_DEFAULT") end
     Hook(tooltip, "SetLink", function(self, link) ItemLink(self, link) end)
-    Hook(tooltip, "SetBagItem", function(self, bag, slot) ItemLink(self, Api("GetItemLink", bag, slot, style())) end)
+    Hook(tooltip, "SetBagItem", function(self, bag, slot)
+        ItemLink(self, Api("GetItemLink", bag, slot, style()), bag, slot)
+    end)
     Hook(tooltip, "SetWornItem", function(self, equipSlot, bag)
-        ItemLink(self, Api("GetItemLink", bag or FY.G("BAG_WORN"), equipSlot, style()))
+        bag = bag or FY.G("BAG_WORN")
+        ItemLink(self, Api("GetItemLink", bag, equipSlot, style()), bag, equipSlot)
     end)
     Hook(tooltip, "SetLootItem", function(self, lootId) ItemLink(self, Api("GetLootItemLink", lootId, style())) end)
     Hook(tooltip, "SetStoreItem", function(self, index) ItemLink(self, Api("GetStoreItemLink", index, style())) end)
@@ -261,11 +265,58 @@ local function HookActionBar(tooltip)
     Hook(tooltip, "SetAbilityId", function(self, abilityId) Ability(self, abilityId) end)
 end
 
+---------------------------------------------------------------- karsilastirma kutulari (giyilen esya)
+-- Cantadaki esyanin yaninda acilan ComparativeTooltip1/2'yi oyun kendisi doldurur (eklentinin Set* kancalari
+-- calismaz). Doldururken hangi yuvadaki esyayi gosterdigini OnAddGameData ile bildirir:
+-- (TOOLTIP_GAME_DATA_EQUIPPED_INFO, equipSlot, actorCategory) - esoui publicallingames/tooltip/tooltip.lua.
+-- ItemTooltip:ShowComparativeTooltips() bitince (esoui inventoryslot.lua) gorunen kutulara Turkce eklenir.
+T.compareSlot = {}
+
+local function Comparatives()
+    local out = {}
+    for i = 1, 2 do
+        local ct = FY.G("ComparativeTooltip" .. i)
+        if ct ~= nil then out[#out + 1] = ct end
+    end
+    return out
+end
+
+local function OnCompareData(control, gameDataType, equipSlot, actorCategory)
+    local equipped = FY.G("TOOLTIP_GAME_DATA_EQUIPPED_INFO")
+    if equipped ~= nil and gameDataType == equipped and type(equipSlot) == "number" then
+        T.compareSlot[control] = { slot = equipSlot, actor = actorCategory }
+    end
+end
+
+function T.AppendComparatives()
+    for _, ct in ipairs(Comparatives()) do
+        local info = T.compareSlot[ct]
+        T.compareSlot[ct] = nil
+        local ok, hidden = pcall(function() return ct:IsHidden() end)
+        if info and ok and hidden == false then
+            local bag = info.actor ~= nil and FY.Api("GetWornBagForGameplayActorCategory", info.actor) or nil
+            bag = bag or FY.G("BAG_WORN")
+            ItemLink(ct, FY.Api("GetItemLink", bag, info.slot, FY.G("LINK_STYLE_DEFAULT")), bag, info.slot)
+        end
+    end
+end
+
+local function HookComparatives()
+    local hook = FY.G("ZO_PostHookHandler")
+    if type(hook) ~= "function" then return end
+    for _, ct in ipairs(Comparatives()) do
+        -- oyunun kendi isleyicisi once calisir; kanca hatasi kutuyu bozmasin
+        pcall(hook, ct, "OnAddGameData", function(...) FY.Call(OnCompareData, ...) end)
+    end
+    Hook(FY.G("ItemTooltip"), "ShowComparativeTooltips", function() T.AppendComparatives() end)
+end
+
 function T.InstallHooks()
     if T.hooked then return end
     T.hooked = true
     HookItems(FY.G("ItemTooltip"))
     HookItems(FY.G("PopupTooltip"))
+    HookComparatives()
     HookSkills(FY.G("SkillTooltip"))
     HookActionBar(FY.G("AbilityTooltip"))
     -- sampiyon puani yildizlari ve CP cubugu (oyun ChampionSkillTooltip:SetChampionSkill kullanir)

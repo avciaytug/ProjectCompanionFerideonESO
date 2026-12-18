@@ -341,6 +341,12 @@ local function ItemStats(list, link)
         NamePart(kind, "ITEMTYPE", itemType)
     end
     NamePart(kind, "ITEM_DISPLAY_QUALITY", Api("GetItemLinkDisplayQuality", link))
+    -- stil (Celestial, Daggerfall Covenant...): adi modele cevirtilir
+    local style = Api("GetItemLinkItemStyle", link)
+    if type(style) == "number" and style > 0 and style ~= FY.G("ITEMSTYLE_NONE") then
+        local tpl, vals = FY.Template(Clean(Api("GetItemStyleName", style)))
+        if tpl:find("%a") then kind[#kind + 1] = { label = "Stil: ", tpl = tpl, vals = vals } end
+    end
     StatLine(list, kind)
     local nums = {}
     local power = tonumber(Api("GetItemLinkWeaponPower", link)) or 0
@@ -449,8 +455,36 @@ local function Entry(list, role, text)
     list[#list + 1] = { role = role, tpl = tpl, vals = vals }
 end
 
+-- 7020 saniye -> "1 sa 57 dk"
+local function Duration(secs)
+    secs = tonumber(secs) or 0
+    local h, m = math.floor(secs / 3600), math.floor((secs % 3600) / 60)
+    if h > 0 then return h .. " sa " .. m .. " dk" end
+    if m > 0 then return m .. " dk" end
+    return "1 dk'dan az"
+end
+
+-- Oyunun bilgi kutusunun koselerindeki kisa yazilarin Turkcesi (Reconstructed, Bound, Not Collected, Bind to add
+-- to your set collection, Tradable For / Eligible Players). Sabit metin: modele gitmez.
+local function ItemStatus(list, link, bag, slot)
+    local parts = {}
+    if Api("IsItemLinkReconstructed", link) == true then Part(parts, "Yeniden yapılmış") end
+    local bound = Api("IsItemLinkBound", link) == true
+    if bound then Part(parts, "Bağlı") end
+    if Api("IsItemLinkSetCollectionPiece", link) == true
+            and Api("IsItemSetCollectionPieceUnlocked", Api("GetItemLinkItemId", link)) == false then
+        Part(parts, bound and "Set koleksiyonunda yok" or "Set koleksiyonunda yok: bağlarsan eklenir")
+    end
+    if bag ~= nil and slot ~= nil and Api("IsItemBoPAndTradeable", bag, slot) == true then
+        local secs = tonumber(Api("GetItemBoPTimeRemainingSeconds", bag, slot)) or 0
+        if secs > 0 then Part(parts, "Takas süresi: " .. White(Duration(secs)) .. " (listedeki oyuncularla)") end
+    end
+    StatLine(list, parts)
+end
+
 -- Bir esyanin bilgi kutusundaki metinler: ad, tur ve sayilar, efsun, ozellik, kullanim, set ve bonuslari, hikaye.
-function Collect.ItemEntries(link)
+-- opts.status: bilgi kutusu icin kisa durum satiri da (opts.bag/opts.slot biliniyorsa takas suresiyle).
+function Collect.ItemEntries(link, opts)
     local list = {}
     link = Str(link)
     if link == "" then return list end
@@ -458,6 +492,7 @@ function Collect.ItemEntries(link)
     if name == "" then return list end -- esya baglantisi degil
     Entry(list, "ad", name)
     ItemStats(list, link)
+    if type(opts) == "table" and opts.status then ItemStatus(list, link, opts.bag, opts.slot) end
     local _, enchantHeader, enchant = Api("GetItemLinkEnchantInfo", link)
     Entry(list, "efsun_ad", Clean(enchantHeader))
     Entry(list, "efsun", enchant)

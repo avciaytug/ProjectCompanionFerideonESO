@@ -316,6 +316,7 @@ class Translator(threading.Thread):
         self.counter = itertools.count()
         self.cv = threading.Condition()
         self.pending: set[str] = set()
+        self.pending_prio: dict[str, float] = {}  # sıradaki anahtarın en acil önceliği
         self.failed: set[str] = set()  # bu oturumda yer tutucuları tutmayan kalıplar (yeniden denenmez)
         self.templates_done = 0
         self.stop_event = threading.Event()
@@ -342,6 +343,17 @@ class Translator(threading.Thread):
             heapq.heappush(self.heap, (prio, next(self.counter), job))
             self.cv.notify()
 
+    def _claim(self, key: str, prio: float) -> bool:
+        """Anahtar bu öncelikle sıraya girmeli mi (self.cv tutulurken çağrılır). Sırada değilse girer. Zaten
+        sıradaysa ama bu istek daha acilse (ör. oyuncu, toplu taramayla sıraya girmiş eşyanın bilgi kutusuna
+        baktı; toplu iş oyun öndeyken beklediği için Türkçesi gecikirdi) öne alınarak yeniden girer; eski iş
+        sırası gelince çevrilmiş olanları atlar."""
+        if key in self.pending and self.pending_prio.get(key, prio) <= prio:
+            return False
+        self.pending.add(key)
+        self.pending_prio[key] = prio
+        return True
+
     def request(self, text: str, kind: str = "konusma", prio: float = 5, stream: bool = False) -> str | None:
         """Önbellekte varsa çeviriyi hemen döndürür; yoksa kuyruğa ekler ve None döner."""
         text = (text or "").strip()
@@ -352,9 +364,8 @@ class Translator(threading.Thread):
             return cached
         key = lua_hash(text)
         with self.cv:
-            if key in self.pending:
+            if not self._claim(key, prio):
                 return None
-            self.pending.add(key)
         self._push(prio, {"type": "one", "text": text, "kind": kind, "key": key, "stream": stream})
         return None
 
@@ -364,11 +375,8 @@ class Translator(threading.Thread):
             for t in dict.fromkeys(x.strip() for x in texts if x):
                 if not _needs_translation(t) or self.cache.get(t):
                     continue
-                k = lua_hash(t)
-                if k in self.pending:
-                    continue
-                self.pending.add(k)
-                todo.append(t)
+                if self._claim(lua_hash(t), prio):
+                    todo.append(t)
         for i in range(0, len(todo), 12):
             chunk = todo[i:i + 12]
             self._push(prio, {"type": "batch", "texts": chunk, "kind": kind})
@@ -379,9 +387,8 @@ class Translator(threading.Thread):
             return
         key = "ipucu:" + lua_hash(name + "\n" + step)
         with self.cv:
-            if key in self.pending:
+            if not self._claim(key, prio):
                 return
-            self.pending.add(key)
         self._push(prio, {"type": "tip", "quest": quest, "key": key})
 
     def request_templates(self, templates: list[str], kind: str, prio: float = 45) -> int:
@@ -394,12 +401,12 @@ class Translator(threading.Thread):
                 if not _needs_translation(t) or self.cache.get_template(t):
                     continue
                 k = "kalip:" + lua_hash(t)
-                if k in self.pending or k in self.failed:
-                    continue
+                if k in self.failed or (k in self.pending and self.pending_prio.get(k, prio) <= prio):
+                    continue  # bozuk ya da zaten (aynı ya da daha önde) sırada
                 if self.cache.failures(t) >= MAX_TEMPLATE_FAILURES:
                     self.failed.add(k)  # önceki oturumlarda da hep bozuk çıktı: model bir daha uğraşmasın
                     continue
-                self.pending.add(k)
+                self._claim(k, prio)  # yeni ya da öne alınan (bilgi kutusunda bakılan) kalıp
                 todo.append(t)
         batch: list[str] = []
         size = 0
@@ -490,6 +497,8 @@ class Translator(threading.Thread):
 
     def _do_one(self, client: LlmClient, job: dict):
         text = job["text"]
+        if self.cache.get(text):
+            return True  # öne alınan kopyası çevirdi
         max_tokens = max(96, min(1600, int(len(text) * 0.9) + 64))
         msgs = persona.translation_messages(text, self.glossary, job["kind"])
 
@@ -507,7 +516,9 @@ class Translator(threading.Thread):
         return True
 
     def _do_batch(self, client: LlmClient, job: dict):
-        texts = job["texts"]
+        texts = [t for t in job["texts"] if not self.cache.get(t)]  # öne alınan kopyası çevirmiş olabilir
+        if not texts:
+            return True
         if len(texts) == 1:
             return self._do_one(client, {"text": texts[0], "kind": job["kind"], "key": lua_hash(texts[0])})
         msgs = persona.batch_translation_messages(texts, self.glossary)
@@ -571,7 +582,9 @@ class Translator(threading.Thread):
 
     def _do_templates(self, client: LlmClient, job: dict):
         kind = job["kind"]
-        texts = [t for t in job["texts"] if not self.cache.get_template(t)]  # kesilip yeniden gelen iş
+        # kesilip yeniden gelen ya da öne alınmış kopyası çevrilmiş (ya da bozuk çıkmış) iş
+        texts = [t for t in job["texts"] if not self.cache.get_template(t)
+                 and "kalip:" + lua_hash(t) not in self.failed]
         if not texts:
             return True
         for t in [t for t in texts if _all_caps(t)]:  # büyük harfli başlıklar tek tek
@@ -601,6 +614,8 @@ class Translator(threading.Thread):
 
     def _do_tip(self, client: LlmClient, job: dict):
         q = job["quest"]
+        if self.cache.tip(q.get("name", ""), q.get("step", "")):
+            return True  # öne alınan kopyası yazdı
         guide = None
         kb = getattr(self, "kb", None)
         if kb is not None:
@@ -618,15 +633,16 @@ class Translator(threading.Thread):
         return True
 
     def _finish(self, job: dict):
+        if job["type"] == "kalip":
+            keys = ["kalip:" + lua_hash(t) for t in job["texts"]]
+        elif job["type"] == "batch":
+            keys = [lua_hash(t) for t in job["texts"]]
+        else:
+            keys = [job["key"]]
         with self.cv:
-            if job["type"] == "kalip":
-                for t in job["texts"]:
-                    self.pending.discard("kalip:" + lua_hash(t))
-            elif job["type"] == "batch":
-                for t in job["texts"]:
-                    self.pending.discard(lua_hash(t))
-            else:
-                self.pending.discard(job["key"])
+            for k in keys:
+                self.pending.discard(k)
+                self.pending_prio.pop(k, None)
 
     def maybe_write_veri(self, force: bool = False) -> str | None:
         """Çeviriler değiştiyse eklenti klasöründeki FerideYoldas_Veri.lua dosyasını yeniler."""

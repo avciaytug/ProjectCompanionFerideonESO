@@ -7,7 +7,7 @@ FerideYoldas = rawget(_G, "FerideYoldas") or {}
 local FY = FerideYoldas
 
 FY.name = "FerideYoldas"
-FY.version = "1.3.0"
+FY.version = "1.3.1"
 FY.protocol = 1
 
 local unpack = unpack or table.unpack

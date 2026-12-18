@@ -134,6 +134,46 @@ class BulkGateTests(TranslatorCase):
         self.assertTrue(wait_for(lambda: self.cache.get_template("Ring of Hunger")))
 
 
+class PriorityUpgradeTests(TranslatorCase):
+    def test_hovered_item_jumps_ahead_of_waiting_bulk_work(self):
+        tr = self.translator()
+        self.allowed = False
+        tr.bulk_gate = lambda: self.allowed  # oyun önde: toplu iş bekler
+        bonus = "({1} items) Reduces the costs of your Stamina abilities by {2}%."
+        self.assertEqual(tr.request_templates([bonus, "Ring of Hunger"], "esya", prio=46), 2)  # taramadan (kayıt)
+        self.assertTrue(wait_for(lambda: tr.bulk_paused))
+        self.assertEqual(self.fake.requests, [])
+        # oyuncu bu eşyanın bilgi kutusuna baktı: aynı kalıp acil istenir, oyun öndeyken de hemen çevrilir
+        self.assertEqual(tr.request_templates([bonus], "esya", prio=3), 1)
+        self.assertTrue(wait_for(lambda: self.cache.get_template(bonus)))
+        self.assertIsNone(self.cache.get_template("Ring of Hunger"))  # gerisi yine oyun arkaya alınınca
+        self.assertEqual(tr.request_templates([bonus], "esya", prio=3), 0)  # çevrildi: yeniden istenmez
+        asked = len(self.fake.requests)
+        self.allowed = True
+        self.assertTrue(wait_for(lambda: self.cache.get_template("Ring of Hunger")))
+        self.assertTrue(wait_for(lambda: tr.bulk_left() == 0))
+        later = self.fake.requests[asked:]
+        self.assertEqual(len(later), 1)  # eski toplu iş yalnızca eksik kalanı çevirdi
+        self.assertNotIn("Reduces the costs", later[0]["messages"][-1]["content"])
+
+    def test_same_or_lower_priority_is_not_queued_twice(self):
+        tr = self.translator(start=False)
+        self.assertEqual(tr.request_templates(["Ring of Hunger"], "esya", prio=46), 1)
+        self.assertEqual(tr.request_templates(["Ring of Hunger"], "esya", prio=46), 0)
+        self.assertEqual(tr.request_templates(["Ring of Hunger"], "esya", prio=47), 0)
+        self.assertEqual(tr.request_templates(["Ring of Hunger"], "esya", prio=3), 1)  # öne alındı
+        self.assertEqual(tr.request_templates(["Ring of Hunger"], "esya", prio=3), 0)
+        self.assertEqual(tr.template_queue(), 1)
+        # görev ve konuşma metinleri de öne alınır (odağa giren görev, kayıttan sonra ekranda açılan konuşma)
+        tr.request_batch(["Find the Dragon"], "gorev", prio=18)
+        tr.request_batch(["Find the Dragon"], "gorev", prio=18)
+        tr.request_batch(["Find the Dragon"], "gorev", prio=8)
+        tr.request("Hail.", "konusma", prio=12)
+        tr.request("Hail.", "konusma", prio=1)
+        tr.request("Hail.", "konusma", prio=12)
+        self.assertEqual(tr.queue_size(), 6)
+
+
 class FailureMemoryTests(TranslatorCase):
     def test_broken_template_is_counted_and_dropped_after_three_sessions(self):
         from feride_yoldas.translate import MAX_TEMPLATE_FAILURES
@@ -162,6 +202,58 @@ class ServerArgsTests(unittest.TestCase):
         pairs = dict(zip(args[::2], args[1::2]))
         self.assertEqual(pairs, {"-np": "1", "--prio": "-1", "--poll": "0", "-t": "4", "-ub": "256"})
         self.assertFalse(models.lower_gpu_priority(0))  # geçersiz süreç: sessizce False
+
+    def test_prompt_cache_is_disabled_only_when_server_knows_the_option(self):
+        from unittest import mock
+
+        from feride_yoldas import models
+
+        with mock.patch.object(models, "server_help", lambda exe: "-cram, --cache-ram N  set the maximum cache size"):
+            args = models.game_friendly_args("llama-server.exe")
+        self.assertEqual(args, models.GAME_FRIENDLY_ARGS + ["--cache-ram", "0"])
+        with mock.patch.object(models, "server_help", lambda exe: "--prio N  process priority"):
+            self.assertEqual(models.game_friendly_args("eski/llama-server.exe"), models.GAME_FRIENDLY_ARGS)
+
+    def test_server_help_runs_once_per_program_and_survives_errors(self):
+        import shutil
+        import subprocess
+        from unittest import mock
+
+        from feride_yoldas import models
+
+        tmp = Path(tempfile.mkdtemp(prefix="feride-help-"))
+        try:
+            exe = tmp / "llama-server.exe"
+            exe.write_bytes(b"x")
+            calls = []
+
+            def fake_run(cmd, **kw):
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, stdout="-cram, --cache-ram N", stderr="")
+
+            with mock.patch.object(models.subprocess, "run", fake_run):
+                self.assertIn("--cache-ram", models.server_help(exe))
+                self.assertIn("--cache-ram", models.server_help(exe))
+            self.assertEqual(calls, [[str(exe), "--help"]])  # program başına bir kez
+            self.assertEqual(models.server_help(tmp / "yok.exe"), "")
+            bad = tmp / "bozuk.exe"
+            bad.write_bytes(b"x")
+
+            def broken(cmd, **kw):
+                raise OSError("açılamadı")
+
+            with mock.patch.object(models.subprocess, "run", broken):
+                self.assertEqual(models.server_help(bad), "")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_installed_server_knows_cache_ram(self):
+        from feride_yoldas import models
+
+        exe = models.llama_server_path()
+        if exe is None:
+            self.skipTest("bu bilgisayarda llama-server yok")
+        self.assertIn("--cache-ram", models.game_friendly_args(exe))
 
     def test_gpu_priority_on_own_process(self):
         import os

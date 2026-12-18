@@ -121,9 +121,14 @@ def is_feride_binary(exe: str) -> bool:
 # komut istemi küçük parçalarla işlenir (-ub 256: oyunun karelerine daha sık sıra gelir).
 GAME_FRIENDLY_ARGS = ["-np", "1", "--prio", "-1", "--poll", "0", "-t", "4", "-ub", "256"]
 # Yeni llama-server sürümleri eski istemlerin işlenmiş hâlini bellekte saklar (--cache-ram, varsayılan 8 GB). Her
-# yeni çeviri metniyle büyür: 2026-12-18'de 26B model 27 GB'tan 37 GB'a çıktı, oyun ve FerIDE'nin modeliyle birlikte
+# yeni çeviri metniyle büyür: 2026-12-18'de 26B model 27 GB'tan 37 GB'a çıktı, oyun ve 8080'deki 27B modelle birlikte
 # Windows'un sanal belleği bitti ve model çöktü. Çeviri istemleri hep farklıdır, bu önbellekten kazanç yoktur.
 NO_PROMPT_CACHE_ARGS = ["--cache-ram", "0"]
+# Gemma 4 gibi kayan pencereli (SWA) modellerde sunucu istemin sonuna yakın "bağlam kontrol noktaları" da saklar
+# (--ctx-checkpoints, varsayılan 32; 12B'de her biri ~180 MB) ve --cache-ram bunları sınırlamaz. Çeviri istemleri
+# yalnızca sistem talimatını paylaşır; nokta istemin sonunda kaldığı için sonraki istemde işe yaramaz, birikir
+# (32 nokta ~5,7 GB). Sohbetin bir sonraki turu için son nokta yeter. (FerIDE oturumunun 2026-12-18 ölçümü.)
+FEW_CHECKPOINTS_ARGS = ["--ctx-checkpoints", "2"]
 _help_cache: dict[tuple[str, float], str] = {}
 
 
@@ -146,11 +151,14 @@ def server_help(exe) -> str:
 
 
 def game_friendly_args(exe) -> list[str]:
-    """Oyunla birlikte çalışacak sunucunun ek seçenekleri; istem önbelleği yalnızca sürüm tanıyorsa kapatılır
-    (tanımadığı seçenekle sunucu hiç açılmaz; o seçeneği tanımayan eski sürümde bu önbellek de yoktur)."""
+    """Oyunla birlikte çalışacak sunucunun ek seçenekleri. İstem önbelleği ve kontrol noktası sınırı yalnızca
+    sürüm tanıyorsa eklenir (tanımadığı seçenekle sunucu hiç açılmaz; o seçeneği tanımayan eski sürümde o
+    önbellek de yoktur)."""
     args = list(GAME_FRIENDLY_ARGS)
-    if NO_PROMPT_CACHE_ARGS[0] in server_help(exe):
-        args += NO_PROMPT_CACHE_ARGS
+    known = server_help(exe)
+    for extra in (NO_PROMPT_CACHE_ARGS, FEW_CHECKPOINTS_ARGS):
+        if extra[0] in known:
+            args += extra
     return args
 
 

@@ -56,7 +56,7 @@ class PagefileGrowthTests(unittest.TestCase):
         self.assertEqual(self.grow([("C:", None)], free_gib=200, limit_gib=100), 0)  # zaten 2 katta
 
     def test_big_model_waits_while_another_big_model_is_open(self):
-        """2026-12-18 akşamı: oyun + FerIDE'nin 27B modeli açıkken 26B açıldı, boş commit 0,7 GB'a indi.
+        """2026-12-18 akşamı: oyun + 8080'deki 27B model açıkken 26B açıldı, boş commit 0,7 GB'a indi.
         O andaki ölçümlerle 26B reddedilmeli, 12B açılabilmeli."""
         from feride_yoldas import models
 
@@ -68,7 +68,7 @@ class PagefileGrowthTests(unittest.TestCase):
         small = models.memory_need(12_670_000_000)  # gemma-4-12b-it-Q8_0.gguf
         self.assertGreater(big + models.MEMORY_MARGIN, startable)
         self.assertLessEqual(small + models.MEMORY_MARGIN, startable)
-        # oyun ve FerIDE'nin modeli kapalıyken (commit'in ~32 GB'ı boşalır) büyük model yine açılabilir
+        # oyun ve 8080'deki model kapalıyken (commit'in ~32 GB'ı boşalır) büyük model yine açılabilir
         self.assertLessEqual(big + models.MEMORY_MARGIN, startable + 32 * GiB)
 
     def test_fixed_size_or_several_pagefiles(self):

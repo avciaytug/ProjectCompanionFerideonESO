@@ -214,6 +214,21 @@ class ServerArgsTests(unittest.TestCase):
         with mock.patch.object(models, "server_help", lambda exe: "--prio N  process priority"):
             self.assertEqual(models.game_friendly_args("eski/llama-server.exe"), models.GAME_FRIENDLY_ARGS)
 
+    def test_context_checkpoints_are_limited_only_when_server_knows_the_option(self):
+        from unittest import mock
+
+        from feride_yoldas import models
+
+        both = ("-ctxcp, --ctx-checkpoints, --swa-checkpoints N  max number of context checkpoints\n"
+                "-cram, --cache-ram N  set the maximum cache size")
+        with mock.patch.object(models, "server_help", lambda exe: both):
+            args = models.game_friendly_args("llama-server.exe")
+        self.assertEqual(args, models.GAME_FRIENDLY_ARGS + ["--cache-ram", "0", "--ctx-checkpoints", "2"])
+        only = "-ctxcp, --ctx-checkpoints, --swa-checkpoints N  max number of context checkpoints"
+        with mock.patch.object(models, "server_help", lambda exe: only):
+            args = models.game_friendly_args("llama-server.exe")
+        self.assertEqual(args, models.GAME_FRIENDLY_ARGS + ["--ctx-checkpoints", "2"])
+
     def test_server_help_runs_once_per_program_and_survives_errors(self):
         import shutil
         import subprocess
@@ -253,7 +268,9 @@ class ServerArgsTests(unittest.TestCase):
         exe = models.llama_server_path()
         if exe is None:
             self.skipTest("bu bilgisayarda llama-server yok")
-        self.assertIn("--cache-ram", models.game_friendly_args(exe))
+        args = models.game_friendly_args(exe)
+        self.assertIn("--cache-ram", args)
+        self.assertEqual(args[args.index("--ctx-checkpoints") + 1], "2")
 
     def test_gpu_priority_on_own_process(self):
         import os
